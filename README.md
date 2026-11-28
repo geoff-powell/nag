@@ -24,6 +24,14 @@ actions, and a home screen widget.
   iPhone Settings. Open Nag to start or refresh them: activities cannot start while the app is closed,
   and they end after eight hours.
 
+## Android screenshots
+
+<p>
+  <img src="NagAndroid/screenshots/nag-list.png" alt="Android nag list showing Now, Coming up, and Done" width="240">
+  <img src="NagAndroid/screenshots/nag-detail.png" alt="Android nag details with Done, Snooze, and Start actions" width="240">
+  <img src="NagAndroid/screenshots/nag-editor.png" alt="Android nag editor with date, time, recurrence, and reminder settings" width="240">
+</p>
+
 ## Setup
 
 1. Open `Config/Signing.xcconfig` and set:
@@ -119,7 +127,11 @@ Three workflows:
 - **Deploy** (`.github/workflows/deploy.yml`) uploads the iPhone app to TestFlight, notarizes the
   Mac app, and builds the Android debug APK. It publishes one GitHub release tagged
   `v<version>-<build>` with the available Mac zip and Android APK. All three apps use the same
-  version and build number. Deploy runs on `main` once Tests passes for that commit, or when you
+  version and build number. CI computes it as `4000000 + (100 * run number) + attempt`, so
+  new Deploy runs get higher numbers and reruns have their own number. Release notes link to
+  the Actions run. If you release an Apple build locally after a CI deploy, set
+  `NAG_BUILD_NUMBER` explicitly to a higher value before uploading.
+  Deploy runs on `main` once Tests passes for that commit, or when you
   push a tag like `v1.0`. From **Actions > Deploy > Run workflow**, you can also choose all
   platforms, both Apple apps, or a single platform. Android runs its own tests and lint before
   packaging. Its debug APK is for sideloading and may require uninstalling an earlier build if
