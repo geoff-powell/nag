@@ -117,12 +117,13 @@ Three workflows:
 - **Tests** (`.github/workflows/tests.yml`) runs the unit tests and builds both apps on every push to
   `main` and every pull request.
 - **Deploy** (`.github/workflows/deploy.yml`) uploads the iPhone app to TestFlight, notarizes the
-  Mac app, and publishes one GitHub release for the deploy. The release is tagged
-  `v<version>-<build>`, has the Mac zip attached, and has notes generated from the merged pull
-  requests. Both apps share the build number. Deploy runs automatically after every merge to
-  `main`, once Tests passes for that commit. You can also start it from **Actions → Deploy → Run
-  workflow** (pick iPhone, Mac or both), or push a tag like `v1.0` to deploy both under that tag.
-  Manual and tag deploys run the tests first.
+  Mac app, and builds the Android debug APK. It publishes one GitHub release tagged
+  `v<version>-<build>` with the available Mac zip and Android APK. All three apps use the same
+  version and build number. Deploy runs on `main` once Tests passes for that commit, or when you
+  push a tag like `v1.0`. From **Actions > Deploy > Run workflow**, you can also choose all
+  platforms, both Apple apps, or a single platform. Android runs its own tests and lint before
+  packaging. Its debug APK is for sideloading and may require uninstalling an earlier build if
+  the signing key differs.
 - **Bump version** (`.github/workflows/bump-version.yml`) changes the app version
   (`MARKETING_VERSION` in `Config/Base.xcconfig`) on a `bump-version/<version>` branch and opens a
   pull request for it. Start it from **Actions → Bump version → Run workflow** and pick patch, minor
@@ -132,7 +133,7 @@ Three workflows:
   GitHub Actions to create and approve pull requests** turned on. To bump locally instead, run
   `scripts/bump-version.sh minor` (or `patch`, `major`, `1.4.2`) and commit the change.
 
-CI can't sign in to Xcode, so Deploy needs these repository secrets. Set them once with `gh`
+The Apple deploy jobs need these repository secrets for signing and distribution. Set them once with `gh`
 from this folder, signed in as the repo owner (`gh auth switch --user geoff-powell`).
 
 | Secret | What it is |
