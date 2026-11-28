@@ -1,7 +1,7 @@
 name: Deploy
 
 # Uploads the iPhone app to TestFlight and notarizes the Mac app, then publishes one GitHub release
-# for the deploy with the Mac zip attached. Runs after every merge to main once Tests passes, from
+# for the deploy with the Mac zip and Android debug APK attached. Runs after main Tests passes, from
 # Actions > Deploy > Run workflow, or when you push a tag like v1.0.
 # Required secrets are listed in the README under "Deploying from GitHub Actions".
 
@@ -11,8 +11,8 @@ on:
       platform:
         description: What to deploy
         type: choice
-        options: [both, iphone, mac]
-        default: both
+        options: [all, both, iphone, mac, android]
+        default: all
   push:
     tags: ["v*"]
   # After a merge to main, Tests has already run for that commit, so deploy only once it passes.
@@ -33,8 +33,8 @@ permissions:
   contents: read
 
 env:
-  DEPLOY_IPHONE: ${{ github.event_name != 'workflow_dispatch' || inputs.platform != 'mac' }}
-  DEPLOY_MAC: ${{ github.event_name != 'workflow_dispatch' || inputs.platform != 'iphone' }}
+  DEPLOY_IPHONE: ${{ github.event_name != 'workflow_dispatch' || contains(fromJSON('["all", "both", "iphone"]'), inputs.platform) }}
+  DEPLOY_MAC: ${{ github.event_name != 'workflow_dispatch' || contains(fromJSON('["all", "both", "mac"]'), inputs.platform) }}
   # A workflow_run starts at main's newest commit, which may be later than the one Tests checked.
   DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
 
@@ -92,7 +92,7 @@ jobs:
             echo "missing=$missing"
           } >> "$GITHUB_OUTPUT"
 
-      # One build number for both apps, so the release, TestFlight and the Mac zip all match.
+      # All platforms use the same build number for this deploy.
       - name: Pick version and tag
         id: version
         env:
@@ -100,7 +100,7 @@ jobs:
         run: |
           source scripts/lib.sh
           version="$(marketing_version)"
-          build="$(next_build_number)"
+          build="$(deploy_build_number "$GITHUB_RUN_NUMBER" "$GITHUB_RUN_ATTEMPT")"
           tag="${PUSHED_TAG:-v$version-$build}"
           echo "Nag $version ($build), release $tag"
           {
@@ -209,12 +209,49 @@ jobs:
           security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
           rm -f "$RUNNER_TEMP"/AuthKey_*.p8
 
+  android:
+    name: Android debug APK
+    needs: preflight
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'android'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: NagAndroid
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.DEPLOY_SHA }}
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-dependency-path: |
+            NagAndroid/**/*.gradle.kts
+            NagAndroid/gradle/wrapper/gradle-wrapper.properties
+      - name: Test and build the APK
+        env:
+          BUILD: ${{ needs.preflight.outputs.build }}
+        run: ./gradlew --no-daemon --continue -PnagAndroidVersionCode="$BUILD" :core:jvmTest :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+      - name: Name the release asset
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+          BUILD: ${{ needs.preflight.outputs.build }}
+        run: cp app/build/outputs/apk/debug/app-debug.apk "app/build/outputs/apk/debug/Nag-Android-$VERSION-$BUILD-debug.apk"
+      - name: Keep the APK for the release
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-app
+          path: NagAndroid/app/build/outputs/apk/debug/Nag-Android-*-debug.apk
+          if-no-files-found: error
+
   # One release per deploy, covering whichever platforms shipped. If one failed, the run is still
   # red, and the release records what did go out.
   release:
     name: GitHub release
-    needs: [preflight, iphone, mac]
-    if: ${{ !cancelled() && (needs.iphone.result == 'success' || needs.mac.result == 'success') }}
+    needs: [preflight, iphone, mac, android]
+    if: ${{ !cancelled() && (needs.iphone.result == 'success' || needs.mac.result == 'success' || needs.android.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -226,6 +263,13 @@ jobs:
           name: mac-app
           path: dist
 
+      - name: Download the Android APK
+        if: needs.android.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: android-app
+          path: dist
+
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -235,6 +279,7 @@ jobs:
           BUILD: ${{ needs.preflight.outputs.build }}
           IPHONE: ${{ needs.iphone.result }}
           MAC: ${{ needs.mac.result }}
+          ANDROID: ${{ needs.android.result }}
         run: |
           notes="$RUNNER_TEMP/notes.md"
           {
@@ -244,9 +289,14 @@ jobs:
             if [[ "$MAC" == success ]]; then
               echo "- **Mac:** download the zip below, unzip it, and move Nag to Applications. Signed with Developer ID and notarized by Apple."
             fi
+            if [[ "$ANDROID" == success ]]; then
+              echo "- **Android:** download the debug APK below to sideload. Updates may require uninstalling a previous build if the signing key differs."
+            fi
+            echo
+            echo "Built by [Deploy run $GITHUB_RUN_NUMBER (attempt $GITHUB_RUN_ATTEMPT)]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT)."
           } > "$notes"
           shopt -s nullglob
-          gh release create "$TAG" dist/*.zip \
+          gh release create "$TAG" dist/*.zip dist/*.apk \
             --target "$DEPLOY_SHA" \
             --title "Nag $VERSION ($BUILD)" \
             --notes-file "$notes" \

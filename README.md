@@ -7,6 +7,9 @@ A standalone native [Windows client](NagWindows/README.md) is available in `NagW
 recurring reminders, tray notifications and voluntary app locks. Its storage is independent of the
 Apple apps; iCloud sync is not available on Windows.
 
+The [Android client](NagAndroid/README.md) offers local nags, recurring reminders, notification
+actions, and a home screen widget.
+
 - **Nags** keep reminding you until something is actually done. They come more often the longer it
   waits, snoozes are limited, and the wording gets pushier. Nags can need a physical key scanned to
   finish (an NFC sticker on the pill bottle, say).
@@ -20,6 +23,14 @@ Apple apps; iCloud sync is not available on Windows.
   Dynamic Island. Enable Live Activity in Nag's Settings if it is off, and allow Live Activities in
   iPhone Settings. Open Nag to start or refresh them: activities cannot start while the app is closed,
   and they end after eight hours.
+
+## Android screenshots
+
+<p>
+  <img src="NagAndroid/screenshots/nag-list.png" alt="Android nag list showing Now, Coming up, and Done" width="240">
+  <img src="NagAndroid/screenshots/nag-detail.png" alt="Android nag details with Done, Snooze, and Start actions" width="240">
+  <img src="NagAndroid/screenshots/nag-editor.png" alt="Android nag editor with date, time, recurrence, and reminder settings" width="240">
+</p>
 
 ## Setup
 
@@ -114,12 +125,17 @@ Three workflows:
 - **Tests** (`.github/workflows/tests.yml`) runs the unit tests and builds both apps on every push to
   `main` and every pull request.
 - **Deploy** (`.github/workflows/deploy.yml`) uploads the iPhone app to TestFlight, notarizes the
-  Mac app, and publishes one GitHub release for the deploy. The release is tagged
-  `v<version>-<build>`, has the Mac zip attached, and has notes generated from the merged pull
-  requests. Both apps share the build number. Deploy runs automatically after every merge to
-  `main`, once Tests passes for that commit. You can also start it from **Actions → Deploy → Run
-  workflow** (pick iPhone, Mac or both), or push a tag like `v1.0` to deploy both under that tag.
-  Manual and tag deploys run the tests first.
+  Mac app, and builds the Android debug APK. It publishes one GitHub release tagged
+  `v<version>-<build>` with the available Mac zip and Android APK. All three apps use the same
+  version and build number. CI computes it as `4000000 + (100 * run number) + attempt`, so
+  new Deploy runs get higher numbers and reruns have their own number. Release notes link to
+  the Actions run. If you release an Apple build locally after a CI deploy, set
+  `NAG_BUILD_NUMBER` explicitly to a higher value before uploading.
+  Deploy runs on `main` once Tests passes for that commit, or when you
+  push a tag like `v1.0`. From **Actions > Deploy > Run workflow**, you can also choose all
+  platforms, both Apple apps, or a single platform. Android runs its own tests and lint before
+  packaging. Its debug APK is for sideloading and may require uninstalling an earlier build if
+  the signing key differs.
 - **Bump version** (`.github/workflows/bump-version.yml`) changes the app version
   (`MARKETING_VERSION` in `Config/Base.xcconfig`) on a `bump-version/<version>` branch and opens a
   pull request for it. Start it from **Actions → Bump version → Run workflow** and pick patch, minor
@@ -129,7 +145,7 @@ Three workflows:
   GitHub Actions to create and approve pull requests** turned on. To bump locally instead, run
   `scripts/bump-version.sh minor` (or `patch`, `major`, `1.4.2`) and commit the change.
 
-CI can't sign in to Xcode, so Deploy needs these repository secrets. Set them once with `gh`
+The Apple deploy jobs need these repository secrets for signing and distribution. Set them once with `gh`
 from this folder, signed in as the repo owner (`gh auth switch --user geoff-powell`).
 
 | Secret | What it is |
