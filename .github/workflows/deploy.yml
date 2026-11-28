@@ -100,7 +100,7 @@ jobs:
         run: |
           source scripts/lib.sh
           version="$(marketing_version)"
-          build="$(next_build_number)"
+          build="$(deploy_build_number "$GITHUB_RUN_NUMBER" "$GITHUB_RUN_ATTEMPT")"
           tag="${PUSHED_TAG:-v$version-$build}"
           echo "Nag $version ($build), release $tag"
           {
@@ -292,6 +292,8 @@ jobs:
             if [[ "$ANDROID" == success ]]; then
               echo "- **Android:** download the debug APK below to sideload. Updates may require uninstalling a previous build if the signing key differs."
             fi
+            echo
+            echo "Built by [Deploy run $GITHUB_RUN_NUMBER (attempt $GITHUB_RUN_ATTEMPT)]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT)."
           } > "$notes"
           shopt -s nullglob
           gh release create "$TAG" dist/*.zip dist/*.apk \
