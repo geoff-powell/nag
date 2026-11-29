@@ -26,6 +26,8 @@ To check background actions, create a nag due now, return to the launcher, and t
 
 Paparazzi renders Nag’s production Compose screens on the JVM via Android layoutlib; no emulator is needed. The suite covers the list and empty state, detail, editor, settings, and app locks across phone and tablet layouts, light and dark themes, 1.0× and 1.5× font scales, and mirrored list/detail layouts. It uses fake nags, a fixed clock and time zone, and static Material colors instead of device wallpaper colors.
 
+The RTL cases use an Arabic locale and RTL direction in Paparazzi’s device configuration. They test mirrored rendering in layoutlib, not whether the installed app opts in to RTL.
+
 Use Linux x86-64 (WSL2 also works), JDK 21, and Android SDK platform 36 to match CI. Run these from `NagAndroid`:
 
 ```sh

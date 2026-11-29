@@ -5,13 +5,13 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
 import com.android.resources.Density
+import com.android.resources.LayoutDirection as DeviceLayoutDirection
 import com.android.resources.NightMode
 import com.android.resources.ScreenOrientation
 import com.android.resources.ScreenSize
@@ -20,6 +20,7 @@ import dev.nag.core.NagState
 import dev.nag.core.QuietHours
 import dev.nag.core.Schedule
 import kotlinx.datetime.TimeZone
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import java.time.Instant
@@ -27,7 +28,7 @@ import java.time.ZoneOffset
 
 class NagScreenshotTest {
     @get:Rule
-    val paparazzi = Paparazzi(deviceConfig = phone, maxPercentDifference = 0.0)
+    val paparazzi = Paparazzi(deviceConfig = phone, maxPercentDifference = 0.0, supportsRtl = true)
 
     @Test fun phoneList() = snapshot {
         Nags()
@@ -81,11 +82,15 @@ class NagScreenshotTest {
         rtl: Boolean = false,
         content: @Composable () -> Unit,
     ) {
-        paparazzi.unsafeUpdateConfig(deviceConfig = device.copy(nightMode = if (dark) NightMode.NIGHT else NightMode.NOTNIGHT))
+        paparazzi.unsafeUpdateConfig(deviceConfig = device.copy(
+            nightMode = if (dark) NightMode.NIGHT else NightMode.NOTNIGHT,
+            layoutDirection = if (rtl) DeviceLayoutDirection.RTL else DeviceLayoutDirection.LTR,
+            locale = if (rtl) "ar" else device.locale,
+        ))
         paparazzi.snapshot {
-            CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
-                MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme(), content = content)
-            }
+            assertEquals("Paparazzi layout direction", if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
+                LocalLayoutDirection.current)
+            MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme(), content = content)
         }
     }
 
