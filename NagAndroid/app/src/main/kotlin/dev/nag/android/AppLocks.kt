@@ -81,9 +81,19 @@ internal class ManagedAppLock(private val context: Context) {
 
 internal data class LockApp(val packageName: String, val label: String)
 
+internal class AppLockSelection(initial: Set<String>) {
+    var selected by mutableStateOf(initial)
+        private set
+
+    fun update(packageName: String, checked: Boolean): Set<String> {
+        selected = if (checked) selected + packageName else selected - packageName
+        return selected
+    }
+}
+
 @Composable
 internal fun AppLocks(controller: ManagedAppLock, managed: Boolean, openSettings: () -> Unit) {
-    var selection by remember(controller) { mutableStateOf(controller.selection) }
+    val selection = remember(controller) { AppLockSelection(controller.selection) }
     var recorded by remember(controller) { mutableStateOf(controller.recorded) }
     var message by remember { mutableStateOf<String?>(null) }
     val apps = remember(controller, managed) { if (managed) controller.availableApps() else emptyList() }
@@ -98,15 +108,14 @@ internal fun AppLocks(controller: ManagedAppLock, managed: Boolean, openSettings
         }.getOrElse { it.message ?: "Android could not change the lock" }
         recorded = controller.recorded
     }
-    AppLocksContent(managed, apps, selection, recorded, message, ::changeLock, onSelect = {
-        selection = it
-        controller.select(it)
-    }, openSettings = openSettings)
+    AppLocksContent(managed, apps, selection.selected, recorded, message, ::changeLock,
+        onSelect = { packageName, checked -> controller.select(selection.update(packageName, checked)) },
+        openSettings = openSettings)
 }
 
 @Composable
 internal fun AppLocksContent(managed: Boolean, apps: List<LockApp>, selection: Set<String>,
-    recorded: Set<String>, message: String?, onChangeLock: () -> Unit, onSelect: (Set<String>) -> Unit,
+    recorded: Set<String>, message: String?, onChangeLock: () -> Unit, onSelect: (String, Boolean) -> Unit,
     openSettings: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -129,9 +138,7 @@ internal fun AppLocksContent(managed: Boolean, apps: List<LockApp>, selection: S
             items(apps, key = { it.packageName }) { app ->
                 ListItem(headlineContent = { Text(app.label) }, trailingContent = {
                     Checkbox(checked = app.packageName in selection, enabled = recorded.isEmpty(),
-                        onCheckedChange = { checked ->
-                            onSelect(if (checked) selection + app.packageName else selection - app.packageName)
-                        })
+                        onCheckedChange = { checked -> onSelect(app.packageName, checked) })
                 })
             }
             item { HorizontalDivider() }

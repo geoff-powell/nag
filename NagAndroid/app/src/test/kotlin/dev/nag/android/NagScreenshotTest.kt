@@ -71,7 +71,7 @@ class NagScreenshotTest {
                 LockApp("example.social", "Social"),
                 LockApp("example.video", "Video"),
             ), selection = setOf("example.social"), recorded = emptySet(), message = null,
-                onChangeLock = {}, onSelect = {}, openSettings = {})
+                onChangeLock = {}, onSelect = { _, _ -> }, openSettings = {})
         }
     }
 
