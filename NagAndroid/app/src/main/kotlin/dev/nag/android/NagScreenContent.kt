@@ -1,0 +1,103 @@
+package dev.nag.android
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.dp
+import dev.nag.core.Nag
+import dev.nag.core.NagState
+import dev.nag.core.Repeat
+import kotlinx.datetime.TimeZone
+
+internal enum class NagPage { Nags, Settings, Locks }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun NagScaffold(page: NagPage, snackbar: SnackbarHostState, onLocks: () -> Unit,
+    onSettings: () -> Unit, onNags: () -> Unit, onNewNag: () -> Unit, content: @Composable () -> Unit) {
+    Scaffold(snackbarHost = { SnackbarHost(snackbar) }, topBar = {
+        TopAppBar(title = { Text(page.name) }, actions = {
+            if (page == NagPage.Nags) {
+                TextButton(onClick = onLocks) { Text("Locks") }
+                TextButton(onClick = onSettings) { Text("Settings") }
+            } else TextButton(onClick = onNags) { Text("Nags") }
+        })
+    }, floatingActionButton = {
+        if (page == NagPage.Nags) ExtendedFloatingActionButton(onClick = onNewNag,
+            text = { Text("New nag") }, icon = { Text("+") })
+    }) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding)) { content() }
+    }
+}
+
+@Composable
+internal fun NagPaneLayout(hasSelection: Boolean, list: @Composable (Modifier) -> Unit,
+    detail: @Composable () -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth >= 720.dp
+        Row(Modifier.fillMaxSize()) {
+            if (wide || !hasSelection) list(Modifier.weight(1f))
+            if (wide && hasSelection) VerticalDivider()
+            if (hasSelection) Column(Modifier.weight(1f)) { detail() }
+        }
+    }
+}
+
+@Composable
+internal fun NagList(modifier: Modifier, state: NagState, selected: String?, now: Long, zone: TimeZone,
+    onSelect: (String) -> Unit, onClearDone: () -> Unit, onCompletionChange: (Nag) -> Unit) {
+    val groups = state.groups(now, zone)
+    LazyColumn(modifier, contentPadding = PaddingValues(bottom = 90.dp)) {
+        if (state.nags.isEmpty()) item {
+            Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Nothing to nag about", style = MaterialTheme.typography.titleLarge)
+                Text("Add a nag and get reminders until it is done.")
+            }
+        }
+        val sections = listOf("Now" to groups.now, "Coming up" to groups.later,
+            "Done" to groups.done, "Archived" to groups.archived)
+        sections.filter { it.second.isNotEmpty() }.forEach { (title, nags) ->
+            item(key = title) {
+                Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                    if (title == "Done" && nags.any { it.completed }) {
+                        TextButton(onClick = onClearDone) { Text("Clear") }
+                    }
+                }
+            }
+            items(nags, key = { it.id }) { nag ->
+                val color = if (selected == nag.id) MaterialTheme.colorScheme.secondaryContainer
+                    else MaterialTheme.colorScheme.surface
+                Surface(onClick = { onSelect(nag.id) }, color = color) {
+                    ListItem(headlineContent = { Text(nag.title, textDecoration =
+                        if (nag.completed) TextDecoration.LineThrough else null) },
+                        supportingContent = {
+                            if (nag.notes.isNotBlank()) Text(nag.notes, maxLines = 2)
+                            Text(status(nag, now, zone))
+                        },
+                        leadingContent = if (nag.archived) null else {
+                            {
+                                Checkbox(checked = nag.completed ||
+                                    (nag.schedule.repeat != Repeat.Once && !nag.canComplete(now, zone)),
+                                    modifier = Modifier.semantics {
+                                        contentDescription = if (nag.completed) "Reopen ${nag.title}"
+                                            else "Mark ${nag.title} done"
+                                    },
+                                    enabled = nag.completed || nag.canComplete(now, zone),
+                                    onCheckedChange = { onCompletionChange(nag) })
+                            }
+                        },
+                        colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent))
+                }
+            }
+        }
+    }
+}

@@ -98,6 +98,16 @@ internal fun AppLocks(controller: ManagedAppLock, managed: Boolean, openSettings
         }.getOrElse { it.message ?: "Android could not change the lock" }
         recorded = controller.recorded
     }
+    AppLocksContent(managed, apps, selection, recorded, message, ::changeLock, onSelect = {
+        selection = it
+        controller.select(it)
+    }, openSettings = openSettings)
+}
+
+@Composable
+internal fun AppLocksContent(managed: Boolean, apps: List<LockApp>, selection: Set<String>,
+    recorded: Set<String>, message: String?, onChangeLock: () -> Unit, onSelect: (Set<String>) -> Unit,
+    openSettings: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (managed || recorded.isNotEmpty()) {
@@ -109,7 +119,7 @@ internal fun AppLocks(controller: ManagedAppLock, managed: Boolean, openSettings
                         recorded.isNotEmpty() -> "Lock on · ${recorded.size} apps recorded for restore"
                         else -> "Choose apps to pause in this Android profile."
                     })
-                    Button(onClick = ::changeLock,
+                    Button(onClick = onChangeLock,
                         enabled = managed && (recorded.isNotEmpty() || apps.any { it.packageName in selection })) {
                         Text(if (recorded.isEmpty()) "Turn on lock" else "Turn off lock")
                     }
@@ -120,8 +130,7 @@ internal fun AppLocks(controller: ManagedAppLock, managed: Boolean, openSettings
                 ListItem(headlineContent = { Text(app.label) }, trailingContent = {
                     Checkbox(checked = app.packageName in selection, enabled = recorded.isEmpty(),
                         onCheckedChange = { checked ->
-                            selection = if (checked) selection + app.packageName else selection - app.packageName
-                            controller.select(selection)
+                            onSelect(if (checked) selection + app.packageName else selection - app.packageName)
                         })
                 })
             }

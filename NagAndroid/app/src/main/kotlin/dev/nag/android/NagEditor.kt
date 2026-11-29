@@ -30,15 +30,15 @@ internal fun daysText(days: Set<Int>): String =
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun NagEditor(nag: Nag, onDismiss: () -> Unit, onSave: (Nag) -> Unit) {
+internal fun NagEditor(nag: Nag, onDismiss: () -> Unit, clock: () -> Long = System::currentTimeMillis,
+    zone: ZoneId = ZoneId.systemDefault(), onSave: (Nag) -> Unit) {
     val schedule = nag.schedule
     var title by rememberSaveable { mutableStateOf(nag.title) }
     var notes by rememberSaveable { mutableStateOf(nag.notes) }
     var startsAt by rememberSaveable { mutableStateOf<Long?>(if (nag.revision == 0L) null else schedule.anchor) }
     var pickDate by rememberSaveable { mutableStateOf(false) }
     var pickTime by rememberSaveable { mutableStateOf(false) }
-    val zone = ZoneId.systemDefault()
-    val local = Instant.ofEpochMilli(startsAt ?: System.currentTimeMillis()).atZone(zone)
+    val local = Instant.ofEpochMilli(startsAt ?: clock()).atZone(zone)
     var repeat by rememberSaveable { mutableStateOf(schedule.repeat) }
     var intervalDays by rememberSaveable { mutableStateOf(schedule.intervalDays.toString()) }
     var monthDay by rememberSaveable { mutableStateOf(if (nag.revision == 0L) "" else schedule.monthDay.toString()) }
@@ -63,7 +63,7 @@ internal fun NagEditor(nag: Nag, onDismiss: () -> Unit, onSave: (Nag) -> Unit) {
                 Field("Notes", notes, { notes = it }, singleLine = false)
                 Text("When", style = MaterialTheme.typography.titleMedium)
                 if (repeat != Repeat.Custom) {
-                    Text(startsAt?.let(::localTime) ?: "Starts now")
+                    Text(startsAt?.let { localTime(it, zone) } ?: "Starts now")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { pickDate = true }) { Text("Date") }
                         OutlinedButton(onClick = { pickTime = true }) { Text("Time") }
@@ -117,7 +117,7 @@ internal fun NagEditor(nag: Nag, onDismiss: () -> Unit, onSave: (Nag) -> Unit) {
             Button(onClick = {
                 runCatching {
                     require(title.isNotBlank()) { "Enter a title" }
-                    val now = System.currentTimeMillis()
+                    val now = clock()
                     val anchor = startsAt ?: now
                     val slots = if (repeat == Repeat.Custom) {
                         require(timeValues.isNotEmpty() && timeValues.all { slotDays(it).isNotEmpty() }) {
@@ -125,7 +125,7 @@ internal fun NagEditor(nag: Nag, onDismiss: () -> Unit, onSave: (Nag) -> Unit) {
                         }
                         timeValues.map { Slot(it / DAY_MASK_SIZE, slotDays(it)) }
                     } else schedule.slots
-                    val defaultDay = Instant.ofEpochMilli(anchor).atZone(ZoneId.systemDefault()).dayOfMonth
+                    val defaultDay = Instant.ofEpochMilli(anchor).atZone(zone).dayOfMonth
                     val nextSchedule = Schedule(anchor, repeat,
                         if (repeat == Repeat.EveryDays) number(intervalDays, 1..3650, "Days") else schedule.intervalDays,
                         if (repeat == Repeat.Monthly) monthDay.takeIf { it.isNotBlank() }

@@ -11,9 +11,6 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.text.format.DateUtils
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,7 +18,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.activity.ExperimentalActivityApi
@@ -164,7 +160,7 @@ class MainActivity : ComponentActivity() {
         change { state -> state.copy(nags = state.nags.map { if (it.id == id) transform(it) else it }) }
     }
 
-    @OptIn(ExperimentalMaterial3Api::class, ExperimentalActivityApi::class)
+    @OptIn(ExperimentalActivityApi::class)
     @Composable
     private fun Screen() {
         var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -175,7 +171,6 @@ class MainActivity : ComponentActivity() {
             }
         }
         val zone = TimeZone.currentSystemDefault()
-        val groups = state.groups(now, zone)
         val snackbar = remember { SnackbarHostState() }
         val scope = rememberCoroutineScope()
         var undoJob by remember { mutableStateOf<Job?>(null) }
@@ -206,119 +201,58 @@ class MainActivity : ComponentActivity() {
                 else -> selected = null
             }
         }
-        Scaffold(snackbarHost = { SnackbarHost(snackbar) }, topBar = {
-            TopAppBar(title = { Text(when { settings -> "Settings"; locks -> "Locks"; else -> "Nags" }) }, actions = {
-                if (!settings && !locks) {
-                    TextButton(onClick = { locks = true }) { Text("Locks") }
-                    TextButton(onClick = { settings = true }) { Text("Settings") }
-                } else TextButton(onClick = { settings = false; locks = false }) { Text("Nags") }
-            })
-        }, floatingActionButton = {
-            if (!settings && !locks) ExtendedFloatingActionButton(onClick = { draft = newNag() },
-                text = { Text("New nag") }, icon = { Text("+") })
-        }) { padding ->
-            BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
-                val wide = maxWidth >= 720.dp
-                if (locks) {
-                    AppLocks(appLock, managed) { startActivity(Intent(Settings.ACTION_SETTINGS)) }
-                } else if (settings) {
-                    SettingsContent(state.quiet, notificationAccess, exactAccess,
-                        onNotifications = {
-                            if (Build.VERSION.SDK_INT >= 33 &&
-                                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
-                                !store.preferences.getBoolean("askedNotifications", false)) {
-                                store.preferences.edit().putBoolean("askedNotifications", true).apply()
-                                requestNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            } else startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                .putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+        val page = when {
+            settings -> NagPage.Settings
+            locks -> NagPage.Locks
+            else -> NagPage.Nags
+        }
+        NagScaffold(page, snackbar, onLocks = { locks = true }, onSettings = { settings = true },
+            onNags = { settings = false; locks = false }, onNewNag = { draft = newNag() }) {
+            if (locks) {
+                AppLocks(appLock, managed) { startActivity(Intent(Settings.ACTION_SETTINGS)) }
+            } else if (settings) {
+                SettingsContent(state.quiet, notificationAccess, exactAccess,
+                    onNotifications = {
+                        if (Build.VERSION.SDK_INT >= 33 &&
+                            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+                            !store.preferences.getBoolean("askedNotifications", false)) {
+                            store.preferences.edit().putBoolean("askedNotifications", true).apply()
+                            requestNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+                    },
+                    onExact = {
+                        if (Build.VERSION.SDK_INT >= 31) startActivity(Intent(
+                            Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
+                    },
+                    onSave = { quiet -> change { it.copy(quiet = quiet) }; settings = false })
+            } else {
+                NagPaneLayout(hasSelection = current != null, list = { modifier ->
+                    NagList(modifier, state, selected, now, zone, onSelect = { selected = it }, onClearDone = {
+                        change { it.copy(nags = it.nags.filterNot { nag -> nag.completed && !nag.archived }) }
+                    }, onCompletionChange = { nag ->
+                        if (nag.completed) updateNag(nag.id, Nag::reopen)
+                        else complete(nag)
+                    })
+                }, detail = {
+                    if (current != null) NagDetail(current, now, zone, onBack = { selected = null },
+                        onEdit = { draft = current },
+                        onShare = { share(current) },
+                        onDone = { complete(current) },
+                        onStart = { updateNag(current.id) { it.start(System.currentTimeMillis()) } },
+                        onSnooze = { minutes -> updateNag(current.id) { it.snooze(System.currentTimeMillis(), minutes) } },
+                        onReopen = { updateNag(current.id, Nag::reopen) },
+                        onArchive = { updateNag(current.id) { it.archive(!it.archived) } },
+                        onDuplicate = {
+                            save(current.copy(id = UUID.randomUUID().toString(), title = "${current.title} copy",
+                                externalId = null))
                         },
-                        onExact = {
-                            if (Build.VERSION.SDK_INT >= 31) startActivity(Intent(
-                                Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
-                        },
-                        onSave = { quiet -> change { it.copy(quiet = quiet) }; settings = false })
-                } else {
-                    Row(Modifier.fillMaxSize()) {
-                        if (wide || current == null) {
-                            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 90.dp)) {
-                                if (state.nags.isEmpty()) item {
-                                    Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Text("Nothing to nag about", style = MaterialTheme.typography.titleLarge)
-                                        Text("Add a nag and get reminders until it is done.")
-                                    }
-                                }
-                                val sections = listOf("Now" to groups.now, "Coming up" to groups.later,
-                                    "Done" to groups.done, "Archived" to groups.archived)
-                                sections.filter { it.second.isNotEmpty() }.forEach { (title, nags) ->
-                                    item(key = title) {
-                                        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                                            Text(title, style = MaterialTheme.typography.titleSmall,
-                                                color = MaterialTheme.colorScheme.primary)
-                                            if (title == "Done" && nags.any { it.completed }) {
-                                                TextButton(onClick = {
-                                                    change { it.copy(nags = it.nags.filterNot { nag ->
-                                                        nag.completed && !nag.archived
-                                                    }) }
-                                                }) { Text("Clear") }
-                                            }
-                                        }
-                                    }
-                                    items(nags, key = { it.id }) { nag ->
-                                        val color = if (selected == nag.id) MaterialTheme.colorScheme.secondaryContainer
-                                            else MaterialTheme.colorScheme.surface
-                                        Surface(onClick = { selected = nag.id }, color = color) {
-                                            ListItem(headlineContent = { Text(nag.title, textDecoration =
-                                                if (nag.completed) TextDecoration.LineThrough else null) },
-                                                supportingContent = {
-                                                    if (nag.notes.isNotBlank()) Text(nag.notes, maxLines = 2)
-                                                    Text(status(nag, now, zone))
-                                                },
-                                                leadingContent = if (nag.archived) null else {
-                                                    {
-                                                        Checkbox(checked = nag.completed ||
-                                                            (nag.schedule.repeat != Repeat.Once && !nag.canComplete(now, zone)),
-                                                            modifier = Modifier.semantics {
-                                                                contentDescription = if (nag.completed) "Reopen ${nag.title}"
-                                                                    else "Mark ${nag.title} done"
-                                                            },
-                                                            enabled = nag.completed || nag.canComplete(now, zone),
-                                                            onCheckedChange = {
-                                                                if (nag.completed) updateNag(nag.id, Nag::reopen)
-                                                                else complete(nag)
-                                                            })
-                                                    }
-                                                },
-                                                colors = ListItemDefaults.colors(containerColor =
-                                                    androidx.compose.ui.graphics.Color.Transparent))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if (wide && current != null) VerticalDivider()
-                        if (current != null) Column(Modifier.weight(1f)) {
-                            NagDetail(current, now, zone, onBack = { selected = null },
-                                onEdit = { draft = current },
-                                onShare = { share(current) },
-                                onDone = { complete(current) },
-                                onStart = { updateNag(current.id) { it.start(System.currentTimeMillis()) } },
-                                onSnooze = { minutes -> updateNag(current.id) { it.snooze(System.currentTimeMillis(), minutes) } },
-                                onReopen = { updateNag(current.id, Nag::reopen) },
-                                onArchive = { updateNag(current.id) { it.archive(!it.archived) } },
-                                onDuplicate = {
-                                    save(current.copy(id = UUID.randomUUID().toString(), title = "${current.title} copy",
-                                        externalId = null))
-                                },
-                                onDelete = { deletion = current })
-                        }
-                    }
-                }
+                        onDelete = { deletion = current })
+                })
             }
         }
         if (editor != null) key(editor.id) {
-            NagEditor(editor, { draft = null }, { save(it) })
+            NagEditor(editor, { draft = null }, onSave = ::save)
         }
         deletion?.let { nag ->
             AlertDialog(onDismissRequest = { deletion = null },
@@ -364,7 +298,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private fun status(nag: Nag, now: Long, zone: TimeZone): String {
+internal fun status(nag: Nag, now: Long, zone: TimeZone): String {
     fun relative(time: Long) = DateUtils.getRelativeTimeSpanString(time, now, DateUtils.MINUTE_IN_MILLIS)
     fun elapsed(since: Long): String {
         val minutes = ((now - since) / 60_000).coerceAtLeast(0)
@@ -376,7 +310,7 @@ private fun status(nag: Nag, now: Long, zone: TimeZone): String {
     return when {
         nag.archived -> "Archived"
         nag.completed -> completed?.let { "Done ${relative(it)}" } ?: "Done"
-        snoozed != null && snoozed > now -> "Snoozed until ${localTime(snoozed)}"
+        snoozed != null && snoozed > now -> "Snoozed until ${localTime(snoozed, java.time.ZoneId.of(zone.id))}"
         started != null -> "Started ${elapsed(started)} ago" +
             if (now < started + nag.workMinutes * 60_000L) "" else " / checking in"
         nag.due <= now -> {
@@ -396,7 +330,7 @@ private fun sameLocalDay(first: Long, second: Long, zone: TimeZone): Boolean {
 }
 
 @Composable
-private fun NagDetail(nag: Nag, now: Long, zone: TimeZone, onBack: () -> Unit, onEdit: () -> Unit,
+internal fun NagDetail(nag: Nag, now: Long, zone: TimeZone, onBack: () -> Unit, onEdit: () -> Unit,
     onShare: () -> Unit, onDone: () -> Unit, onStart: () -> Unit, onSnooze: (Int) -> Unit,
     onReopen: () -> Unit, onArchive: () -> Unit, onDuplicate: () -> Unit, onDelete: () -> Unit) {
     val context = LocalContext.current

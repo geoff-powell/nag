@@ -2,6 +2,7 @@ plugins {
     id("com.android.application")
     kotlin("plugin.compose")
     id("org.jetbrains.compose")
+    id("app.cash.paparazzi")
 }
 val sharedConfig = providers.fileContents(rootProject.layout.projectDirectory.file("../Config/Base.xcconfig")).asText
 val marketingVersion = sharedConfig.map { config ->
@@ -31,4 +32,5 @@ dependencies {
     implementation("org.jetbrains.compose.material3:material3:1.9.0")
     implementation("androidx.activity:activity-compose:1.12.4")
     implementation("androidx.glance:glance-appwidget:1.1.1")
+    testImplementation("junit:junit:4.13.2")
 }
