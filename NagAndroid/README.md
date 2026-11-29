@@ -22,6 +22,26 @@ Add **Nag** from the launcher’s widget picker to see up to three open nags. Ta
 
 To check background actions, create a nag due now, return to the launcher, and tap **Snooze**, **Start**, or **Done** on its notification. Reopen the app and check the updated task. Use separate due nags to check each action.
 
+## Screenshot tests
+
+Paparazzi renders Nag’s production Compose screens on the JVM via Android layoutlib; no emulator is needed. The suite covers the list and empty state, detail, editor, settings, and app locks across phone and tablet layouts, light and dark themes, 1.0× and 1.5× font scales, and mirrored list/detail layouts. It uses fake nags, a fixed clock and time zone, and static Material colors instead of device wallpaper colors.
+
+Use Linux x86-64 (WSL2 also works), JDK 21, and Android SDK platform 36 to match CI. Run these from `NagAndroid`:
+
+```sh
+# Compare with the committed goldens (also runs the app's debug JVM tests).
+TZ=UTC ./gradlew :app:verifyPaparazziDebug
+
+# Re-record after an intentional visual change.
+TZ=UTC ./gradlew :app:recordPaparazziDebug
+```
+
+Review the changed PNGs in [`app/src/test/snapshots/images/`](app/src/test/snapshots/images/) before committing them. If you renamed or removed a case, delete its old PNG, then run verification again. The goldens are tracked directly in Git.
+
+If verification fails, open `app/build/reports/tests/testDebugUnitTest/index.html` for the failing test and `app/build/paparazzi/failures/debug/delta-*.png` for the expected, difference, and actual images side by side. The Android pull-request workflow uploads both directories in the `Nag-Android-test-reports` artifact when available.
+
+**Desktop coverage:** Paparazzi covers Android only. [Roborazzi](https://github.com/takahirom/roborazzi) supports both Android and Compose Desktop. Nag does not have a Compose Desktop target today; use Paparazzi for Android and revisit Roborazzi if one is added.
+
 ## UX parity
 
 The Android list follows the Now, Coming up, Done, and Archived sections used on iOS and macOS. A snoozed or started nag stays in Now. Completing a repeat advances its schedule. The completed occurrence stays in Done for the local day unless the next occurrence is already due.

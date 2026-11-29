@@ -33,8 +33,21 @@ jobs:
           cache-dependency-path: |
             NagAndroid/**/*.gradle.kts
             NagAndroid/gradle/wrapper/gradle-wrapper.properties
-      - name: Run tests, lint and assemble the debug APK
-        run: ./gradlew --no-daemon --continue :core:jvmTest :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+      - name: Run tests, verify screenshots, lint and assemble the debug APK
+        id: android-checks
+        env:
+          TZ: UTC
+        # verifyPaparazziDebug runs testDebugUnitTest with golden comparison enabled.
+        run: ./gradlew --no-daemon --continue :core:jvmTest :app:verifyPaparazziDebug :app:lintDebug :app:assembleDebug
+      - name: Upload Android test reports and screenshot diffs
+        if: ${{ failure() && steps.android-checks.outcome == 'failure' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nag-Android-test-reports
+          path: |
+            NagAndroid/app/build/reports/tests/testDebugUnitTest/
+            NagAndroid/app/build/paparazzi/failures/debug/
+          if-no-files-found: ignore
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
