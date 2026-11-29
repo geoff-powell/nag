@@ -23,7 +23,7 @@ internal fun minuteOfDay(text: String): Int {
 }
 
 internal fun timeText(minute: Int) = LocalTime.of(minute / 60, minute % 60).toString()
-internal fun localTime(time: Long) = Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault())
+internal fun localTime(time: Long, zone: ZoneId = ZoneId.systemDefault()) = Instant.ofEpochMilli(time).atZone(zone)
     .toLocalDateTime().withSecond(0).withNano(0).toString().replace('T', ' ')
 
 internal fun startTime(text: String, now: Long): Long {
