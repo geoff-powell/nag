@@ -15,6 +15,8 @@ val androidBuildNumber = providers.gradleProperty("nagAndroidVersionCode").map {
     require(code != null && code in 1..2_100_000_000) { "nagAndroidVersionCode must be between 1 and 2100000000" }
     code
 }.orElse(1)
+// Play upload key. Release builds stay unsigned when NAG_UPLOAD_KEYSTORE isn't set.
+val uploadKeystore = providers.environmentVariable("NAG_UPLOAD_KEYSTORE").orNull
 
 android {
     namespace = "dev.nag.android"
@@ -25,6 +27,21 @@ android {
         targetSdk = 36
         versionCode = androidBuildNumber.get()
         versionName = marketingVersion.get()
+    }
+    if (uploadKeystore != null) {
+        signingConfigs {
+            create("upload") {
+                storeFile = file(uploadKeystore)
+                storePassword = providers.environmentVariable("NAG_UPLOAD_KEYSTORE_PASSWORD").get()
+                keyAlias = providers.environmentVariable("NAG_UPLOAD_KEY_ALIAS").get()
+                keyPassword = providers.environmentVariable("NAG_UPLOAD_KEY_PASSWORD").get()
+            }
+        }
+        buildTypes {
+            getByName("release") {
+                signingConfig = signingConfigs.getByName("upload")
+            }
+        }
     }
 }
 dependencies {
