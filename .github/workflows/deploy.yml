@@ -296,9 +296,26 @@ jobs:
             echo "Built by [Deploy run $GITHUB_RUN_NUMBER (attempt $GITHUB_RUN_ATTEMPT)]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT)."
           } > "$notes"
           shopt -s nullglob
-          gh release create "$TAG" dist/*.zip dist/*.apk \
-            --target "$DEPLOY_SHA" \
-            --title "Nag $VERSION ($BUILD)" \
-            --notes-file "$notes" \
-            --generate-notes
-          echo "Released $TAG."
+          assets=(dist/*.zip dist/*.apk)
+          # A re-run can find the release an earlier attempt published, so update it in place.
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            {
+              echo
+              gh api "repos/$GH_REPO/releases/generate-notes" \
+                -f tag_name="$TAG" -f target_commitish="$DEPLOY_SHA" --jq .body
+            } >> "$notes"
+            if (( ${#assets[@]} )); then
+              gh release upload "$TAG" "${assets[@]}" --clobber
+            fi
+            gh release edit "$TAG" \
+              --title "Nag $VERSION ($BUILD)" \
+              --notes-file "$notes"
+            echo "Updated $TAG."
+          else
+            gh release create "$TAG" "${assets[@]}" \
+              --target "$DEPLOY_SHA" \
+              --title "Nag $VERSION ($BUILD)" \
+              --notes-file "$notes" \
+              --generate-notes
+            echo "Released $TAG."
+          fi
