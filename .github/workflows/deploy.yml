@@ -1,7 +1,8 @@
 name: Deploy
 
-# Uploads the iPhone app to TestFlight and notarizes the Mac app, then publishes one GitHub release
-# for the deploy with the Mac zip and Android debug APK attached. Runs after main Tests passes, from
+# Uploads the iPhone app to TestFlight, notarizes the Mac app, and uploads the Android app to the
+# Play Console alpha track, then publishes one GitHub release for the deploy with the Mac zip and
+# Android debug APK attached. Runs after main Tests passes, from
 # Actions > Deploy > Run workflow, or when you push a tag like v1.0.
 # Required secrets are listed in the README under "Deploying from GitHub Actions".
 
@@ -35,6 +36,7 @@ permissions:
 env:
   DEPLOY_IPHONE: ${{ github.event_name != 'workflow_dispatch' || contains(fromJSON('["all", "both", "iphone"]'), inputs.platform) }}
   DEPLOY_MAC: ${{ github.event_name != 'workflow_dispatch' || contains(fromJSON('["all", "both", "mac"]'), inputs.platform) }}
+  DEPLOY_ANDROID: ${{ github.event_name != 'workflow_dispatch' || contains(fromJSON('["all", "android"]'), inputs.platform) }}
   # A workflow_run starts at main's newest commit, which may be later than the one Tests checked.
   DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
 
@@ -48,6 +50,7 @@ jobs:
     outputs:
       iphone: ${{ steps.secrets.outputs.iphone }}
       mac: ${{ steps.secrets.outputs.mac }}
+      play: ${{ steps.secrets.outputs.play }}
       missing: ${{ steps.secrets.outputs.missing }}
       version: ${{ steps.version.outputs.version }}
       build: ${{ steps.version.outputs.build }}
@@ -66,6 +69,11 @@ jobs:
           SIGNING_CERTS_P12_BASE64: ${{ secrets.SIGNING_CERTS_P12_BASE64 }}
           SIGNING_CERTS_P12_PASSWORD: ${{ secrets.SIGNING_CERTS_P12_PASSWORD }}
           MAC_PROFILE_BASE64: ${{ secrets.MAC_PROFILE_BASE64 }}
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          ANDROID_UPLOAD_KEYSTORE_BASE64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
+          ANDROID_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
+          ANDROID_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
+          ANDROID_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
         run: |
           # Prints the names of any empty variables among its arguments.
           empty_of() {
@@ -76,7 +84,7 @@ jobs:
             echo "${empty[*]}"
           }
           shared=(ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8_BASE64 SIGNING_CERTS_P12_BASE64 SIGNING_CERTS_P12_PASSWORD)
-          iphone=false mac=false missing=""
+          iphone=false mac=false play=false missing=""
           if [[ "$DEPLOY_IPHONE" == true ]]; then
             need="$(empty_of "${shared[@]}")"
             if [[ -z "$need" ]]; then iphone=true; else missing+="iPhone needs $need. "; fi
@@ -85,10 +93,16 @@ jobs:
             need="$(empty_of "${shared[@]}" MAC_PROFILE_BASE64)"
             if [[ -z "$need" ]]; then mac=true; else missing+="Mac needs $need. "; fi
           fi
-          echo "iPhone: $iphone, Mac: $mac ${missing:+(skipping: $missing)}"
+          # Without these, Android still builds the debug APK for the release but skips Play.
+          if [[ "$DEPLOY_ANDROID" == true ]]; then
+            need="$(empty_of PLAY_SERVICE_ACCOUNT_JSON ANDROID_UPLOAD_KEYSTORE_BASE64 ANDROID_UPLOAD_KEYSTORE_PASSWORD ANDROID_UPLOAD_KEY_ALIAS ANDROID_UPLOAD_KEY_PASSWORD)"
+            if [[ -z "$need" ]]; then play=true; else missing+="Google Play needs $need. "; fi
+          fi
+          echo "iPhone: $iphone, Mac: $mac, Play: $play ${missing:+(skipping: $missing)}"
           {
             echo "iphone=$iphone"
             echo "mac=$mac"
+            echo "play=$play"
             echo "missing=$missing"
           } >> "$GITHUB_OUTPUT"
 
@@ -210,7 +224,7 @@ jobs:
           rm -f "$RUNNER_TEMP"/AuthKey_*.p8
 
   android:
-    name: Android debug APK
+    name: Android debug APK and Play alpha
     needs: preflight
     if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'android'
     runs-on: ubuntu-24.04
@@ -246,6 +260,33 @@ jobs:
           path: NagAndroid/app/build/outputs/apk/debug/Nag-Android-*-debug.apk
           if-no-files-found: error
 
+      - name: Decode the upload key
+        if: needs.preflight.outputs.play == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
+        run: echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/upload.jks"
+      - name: Build the signed app bundle
+        if: needs.preflight.outputs.play == 'true'
+        env:
+          BUILD: ${{ needs.preflight.outputs.build }}
+          NAG_UPLOAD_KEYSTORE: ${{ runner.temp }}/upload.jks
+          NAG_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
+          NAG_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
+          NAG_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon -PnagAndroidVersionCode="$BUILD" :app:bundleRelease
+      - name: Upload to the Play Console alpha track
+        if: needs.preflight.outputs.play == 'true'
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: com.greenmiststudios.nag
+          releaseFiles: NagAndroid/app/build/outputs/bundle/release/app-release.aab
+          track: alpha
+          status: completed
+      - name: Clean up signing
+        if: always()
+        run: rm -f "$RUNNER_TEMP/upload.jks"
+
   # One release per deploy, covering whichever platforms shipped. If one failed, the run is still
   # red, and the release records what did go out.
   release:
@@ -280,6 +321,7 @@ jobs:
           IPHONE: ${{ needs.iphone.result }}
           MAC: ${{ needs.mac.result }}
           ANDROID: ${{ needs.android.result }}
+          PLAY: ${{ needs.preflight.outputs.play }}
         run: |
           notes="$RUNNER_TEMP/notes.md"
           {
@@ -291,6 +333,9 @@ jobs:
             fi
             if [[ "$ANDROID" == success ]]; then
               echo "- **Android:** download the debug APK below to sideload. Updates may require uninstalling a previous build if the signing key differs."
+              if [[ "$PLAY" == true ]]; then
+                echo "  Build $BUILD is also on the Play Console alpha track."
+              fi
             fi
             echo
             echo "Built by [Deploy run $GITHUB_RUN_NUMBER (attempt $GITHUB_RUN_ATTEMPT)]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT)."

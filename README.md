@@ -208,6 +208,52 @@ missing is skipped and the run fails with their names, but the other platform st
 its release. iPhone deploys also need the Family Controls distribution approval described above.
 Mac deploys don't.
 
+#### Google Play
+
+The Android job also uploads a signed app bundle to the Play Console **alpha** (closed testing)
+track for package `com.greenmiststudios.nag`, using the same build number. It needs these secrets:
+
+| Secret | What it is |
+| --- | --- |
+| `PLAY_SERVICE_ACCOUNT_JSON` | JSON key for a Google Cloud service account with release access in Play Console |
+| `ANDROID_UPLOAD_KEYSTORE_BASE64` | The upload keystore (`.jks`), base64 encoded |
+| `ANDROID_UPLOAD_KEYSTORE_PASSWORD` | The keystore's password |
+| `ANDROID_UPLOAD_KEY_ALIAS` | The upload key's alias |
+| `ANDROID_UPLOAD_KEY_PASSWORD` | The upload key's password |
+
+**1. Upload key.** Create it once and keep a backup outside the repo:
+
+```sh
+keytool -genkeypair -v -keystore nag-upload.jks -alias upload -keyalg RSA -keysize 4096 -validity 10000
+base64 -i nag-upload.jks | gh secret set ANDROID_UPLOAD_KEYSTORE_BASE64
+gh secret set ANDROID_UPLOAD_KEYSTORE_PASSWORD
+gh secret set ANDROID_UPLOAD_KEY_ALIAS     # upload
+gh secret set ANDROID_UPLOAD_KEY_PASSWORD
+```
+
+**2. First upload by hand.** The Play API can't create an app, so in
+[Play Console](https://play.google.com/console) choose **Create app**, then set up **Closed
+testing → Alpha** with a tester list. Build a signed bundle locally and upload it to that track,
+accepting Play App Signing:
+
+```sh
+cd NagAndroid
+NAG_UPLOAD_KEYSTORE=../nag-upload.jks NAG_UPLOAD_KEYSTORE_PASSWORD=… NAG_UPLOAD_KEY_ALIAS=upload \
+  NAG_UPLOAD_KEY_PASSWORD=… ./gradlew -PnagAndroidVersionCode=1 :app:bundleRelease
+# app/build/outputs/bundle/release/app-release.aab
+```
+
+**3. Service account.** In [Google Cloud](https://console.cloud.google.com/iam-admin/serviceaccounts),
+create a service account and a JSON key for it, and enable the Google Play Android Developer API. In
+Play Console, go to **Users and permissions → Invite new users**, add the service account's email,
+and grant **Release to testing tracks** for Nag. Then:
+
+```sh
+gh secret set PLAY_SERVICE_ACCOUNT_JSON < service-account.json
+```
+
+Without these secrets, Android still builds the debug APK for the GitHub release and the run reports
+which Play secrets are missing.
 ## How it works
 
 ```
