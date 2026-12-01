@@ -9,6 +9,7 @@ struct NagMacApp: App {
         MenuBarExtra {
             MenuBarView()
                 .environment(appDelegate.model)
+                .environment(appDelegate.updater)
         } label: {
             MenuBarLabel(model: appDelegate.model)
         }

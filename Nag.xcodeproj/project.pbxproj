@@ -17,6 +17,7 @@
 		AA0000000000000000000076 /* NagShieldConfig.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000012 /* NagShieldConfig.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		AA0000000000000000000077 /* NagShieldAction.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000013 /* NagShieldAction.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		AA0000000000000000000079 /* NagMCP in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000000000000000000089 /* NagMCP */; };
+		AA00000000000000000000F1 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = AA00000000000000000000F2 /* Sparkle */; };
 		EBF62371D871662A0F6A22E8 /* NagWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 92CB871E7BB35C3AF50E5EC6 /* NagWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
@@ -206,6 +207,7 @@
 			files = (
 				AA0000000000000000000074 /* NagKit in Frameworks */,
 				AA0000000000000000000079 /* NagMCP in Frameworks */,
+				AA00000000000000000000F1 /* Sparkle in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -435,6 +437,7 @@
 			packageProductDependencies = (
 				AA0000000000000000000084 /* NagKit */,
 				AA0000000000000000000089 /* NagMCP */,
+				AA00000000000000000000F2 /* Sparkle */,
 			);
 			productName = NagMac;
 			productReference = AA0000000000000000000014 /* Nag.app */;
@@ -531,6 +534,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				AA0000000000000000000090 /* XCLocalSwiftPackageReference "Packages/NagKit" */,
+				AA00000000000000000000F0 /* XCRemoteSwiftPackageReference "Sparkle" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = AA0000000000000000000003 /* Products */;
@@ -1196,6 +1200,17 @@
 		};
 /* End XCLocalSwiftPackageReference section */
 
+/* Begin XCRemoteSwiftPackageReference section */
+		AA00000000000000000000F0 /* XCRemoteSwiftPackageReference "Sparkle" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/sparkle-project/Sparkle";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 2.10.1;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
 /* Begin XCSwiftPackageProductDependency section */
 		AA0000000000000000000080 /* NagKit */ = {
 			isa = XCSwiftPackageProductDependency;
@@ -1231,6 +1246,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = AA0000000000000000000090 /* XCLocalSwiftPackageReference "Packages/NagKit" */;
 			productName = NagKit;
+		};
+		AA00000000000000000000F2 /* Sparkle */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AA00000000000000000000F0 /* XCRemoteSwiftPackageReference "Sparkle" */;
+			productName = Sparkle;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

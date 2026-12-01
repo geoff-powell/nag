@@ -9,7 +9,8 @@ import NagKit
 final class MacAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     let model = MacUITesting.isActive ? MacUITesting.makeModel() : MacModel(store: .shared)
     let mcp = MCPController()
-    private lazy var mainWindow = MainWindowController(model: model, mcp: mcp)
+    let updater = AppUpdater()
+    private lazy var mainWindow = MainWindowController(model: model, mcp: mcp, updater: updater)
     private lazy var shieldPanel = ShieldPanelController()
     private lazy var nagPanel = NagPanelController(model: model)
     private lazy var blocker = AppBlocker { [weak self] app, profile in
@@ -47,6 +48,8 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
             return
         }
         mcp.start()
+        updater.canRelaunch = { [model] in model.strictEngagedLock == nil }
+        updater.start()
 
         if !model.hasLaunchedBefore {
             model.markLaunched()
