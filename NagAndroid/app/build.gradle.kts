@@ -19,7 +19,7 @@ val androidBuildNumber = providers.gradleProperty("nagAndroidVersionCode").map {
 val uploadKeystore = providers.environmentVariable("NAG_UPLOAD_KEYSTORE").orNull
 
 android {
-    namespace = "dev.nag.android"
+    namespace = "com.greenmiststudios.nag"
     compileSdk = 36
     defaultConfig {
         applicationId = "com.greenmiststudios.nag"

@@ -1,10 +1,10 @@
-package dev.nag.android
+package com.greenmiststudios.nag
 
 import android.content.Context
 import android.content.Intent
 import androidx.compose.runtime.*
 import android.content.SharedPreferences
-import dev.nag.core.Nag
+import com.greenmiststudios.nag.core.Nag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId

@@ -1,11 +1,11 @@
-package dev.nag.android
+package com.greenmiststudios.nag
 
 import android.net.Uri
-import dev.nag.core.Escalation
-import dev.nag.core.Nag
-import dev.nag.core.Repeat
-import dev.nag.core.Schedule
-import dev.nag.core.Slot
+import com.greenmiststudios.nag.core.Escalation
+import com.greenmiststudios.nag.core.Nag
+import com.greenmiststudios.nag.core.Repeat
+import com.greenmiststudios.nag.core.Schedule
+import com.greenmiststudios.nag.core.Slot
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime

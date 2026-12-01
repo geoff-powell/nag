@@ -1,4 +1,4 @@
-package dev.nag.core
+package com.greenmiststudios.nag.core
 
 /** Keeps a durable restoration list even if the process dies during a policy call. */
 class AppLock(
