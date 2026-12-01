@@ -1,4 +1,4 @@
-package dev.nag.android
+package com.greenmiststudios.nag
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
@@ -15,10 +15,10 @@ import com.android.resources.LayoutDirection as DeviceLayoutDirection
 import com.android.resources.NightMode
 import com.android.resources.ScreenOrientation
 import com.android.resources.ScreenSize
-import dev.nag.core.Nag
-import dev.nag.core.NagState
-import dev.nag.core.QuietHours
-import dev.nag.core.Schedule
+import com.greenmiststudios.nag.core.Nag
+import com.greenmiststudios.nag.core.NagState
+import com.greenmiststudios.nag.core.QuietHours
+import com.greenmiststudios.nag.core.Schedule
 import kotlinx.datetime.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Rule

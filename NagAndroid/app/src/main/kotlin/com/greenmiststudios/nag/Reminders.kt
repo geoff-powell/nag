@@ -1,4 +1,4 @@
-package dev.nag.android
+package com.greenmiststudios.nag
 
 import android.app.AlarmManager
 import android.app.NotificationChannel
@@ -10,8 +10,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
-import dev.nag.core.Nag
-import dev.nag.core.NagState
+import com.greenmiststudios.nag.core.Nag
+import com.greenmiststudios.nag.core.NagState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -41,7 +41,7 @@ internal class NagStore(private val context: Context) {
 }
 
 internal object Reminders {
-    const val FIRE = "dev.nag.android.FIRE"
+    const val FIRE = "com.greenmiststudios.nag.FIRE"
     const val CHANNEL = "nag_reminders"
 
     fun schedule(context: Context, state: NagState = NagStore(context).read()) {
