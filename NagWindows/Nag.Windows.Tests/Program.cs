@@ -80,6 +80,9 @@ internal static class Program
             Check(store.Load().Reminders.Any(n => n.Title == "Created through the editor"), "editor creates and persists a nag");
             Find(form, "Locks").PerformClick(); Capture("locks-narrow", new(660, 620));
             Find(form, "Settings").PerformClick(); Capture("settings-narrow", new(660, 620));
+            Check(Descendants(form).OfType<CheckBox>().Any(c => c.Text == "Check for updates automatically"), "settings offer automatic updates");
+            Check(!Find(form, "Check for updates").Enabled, "demo mode never checks for updates");
+            Check(!Find(form, "Restart to update").Visible, "no update restart offered when nothing is staged");
             if (args.Contains("--integration")) CheckAppMinimization(directory);
             Find(form, "Quit Nag").PerformClick(); Application.DoEvents();
             Console.WriteLine("Windows UI checks passed. Layout evidence: " + evidence);

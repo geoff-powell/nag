@@ -22,6 +22,10 @@ public sealed class MainWindow : Form
     private string page = "Nags", filter = "All", signature = "";
     private bool exiting;
     private ReminderPanel? nagPanel;
+    private readonly UpdateService updates;
+    private readonly ToolStripMenuItem restartItem;
+    private System.Windows.Forms.Label? updateStatus;
+    private Button? updateCheck, updateRestart;
     private DateTimeOffset lastBlockNotice;
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal bool StartInTray { get; set; }
@@ -55,6 +59,8 @@ public sealed class MainWindow : Form
         var menu = new ContextMenuStrip();
         menu.Items.Add("Open Nag", null, (_, _) => Open());
         menu.Items.Add("Add a nag", null, (_, _) => { Open(); Edit(null); });
+        restartItem = new ToolStripMenuItem("Restart to update", null, (_, _) => RestartToUpdate()) { Visible = false };
+        menu.Items.Add(restartItem);
         menu.Items.Add("Quit Nag", null, (_, _) => Quit());
         tray = new NotifyIcon { Icon = Icon, Text = "Nag · A little persistence", Visible = true, ContextMenuStrip = menu };
         tray.DoubleClick += (_, _) => Open(); tray.BalloonTipClicked += (_, _) => Open();
@@ -67,7 +73,11 @@ public sealed class MainWindow : Form
             }
         };
         Shown += (_, _) => { if (StartInTray) Hide(); };
+        updates = new UpdateService(Path.GetDirectoryName(store.FilePath)!, !demo && Environment.GetEnvironmentVariable("NAG_WINDOWS_HOME") is null,
+            () => this.state.Settings.AutoUpdate);
+        updates.Changed += UpdatesChanged;
         timer.Tick += (_, _) => Tick(); timer.Start(); Render();
+        updates.Start();
     }
 
     internal static System.Windows.Forms.Label Label(string text, float size = 10, bool bold = false) => new()
@@ -239,10 +249,59 @@ public sealed class MainWindow : Form
         var end = new NumericUpDown { Minimum = 0, Maximum = 23, Value = state.Settings.QuietEndHour, Width = 80, AccessibleName = "Quiet hours end" };
         body.Controls.Add(quiet); var row = Row(); row.Controls.Add(Label("From hour (24h)")); row.Controls.Add(start); row.Controls.Add(Label("to")); row.Controls.Add(end); body.Controls.Add(row);
         body.Controls.Add(Button("Save quiet hours", () => Change(s => { s.Settings.QuietEnabled = quiet.Checked; s.Settings.QuietStartHour = (int)start.Value; s.Settings.QuietEndHour = (int)end.Value; })));
+        RenderUpdates();
         body.Controls.Add(Button("Enable open at login", () => SetLogin(true)));
         body.Controls.Add(Button("Disable open at login", () => SetLogin(false)));
         AddText("Your data stays here.", store.FilePath + "\nWindows storage is independent of the Apple apps. iCloud, NFC, Screen Time and step-count unlocks are not available in this version.");
         body.Controls.Add(Button("Quit Nag", Quit));
+    }
+    private void RenderUpdates()
+    {
+        body.Controls.Add(Label("Updates", 14, true));
+        var auto = new CheckBox { Text = "Check for updates automatically", Checked = state.Settings.AutoUpdate, AutoSize = true, Enabled = updates.Available };
+        auto.CheckedChanged += (_, _) => Change(s => s.Settings.AutoUpdate = auto.Checked);
+        body.Controls.Add(auto);
+        updateStatus = Label(""); updateStatus.Margin = new(0, 6, 0, 10); body.Controls.Add(updateStatus);
+        var row = Row();
+        updateCheck = Button("Check for updates", () => _ = updates.CheckAsync(manual: true));
+        updateRestart = Button("Restart to update", RestartToUpdate, true);
+        row.Controls.Add(updateRestart); row.Controls.Add(updateCheck); body.Controls.Add(row);
+        RefreshUpdateUi();
+    }
+    private void RefreshUpdateUi()
+    {
+        restartItem.Visible = updates.Ready is not null;
+        if (updates.Ready is not null) restartItem.Text = $"Restart to update to {updates.Ready.Version}";
+        if (updateStatus is { IsDisposed: false }) updateStatus.Text = $"Version {updates.Current.Version}. {updates.Detail}";
+        if (updateCheck is { IsDisposed: false }) updateCheck.Enabled = updates.Available && !updates.Busy && updates.Ready is null;
+        if (updateRestart is { IsDisposed: false })
+        {
+            updateRestart.Visible = updates.Ready is not null;
+            if (updates.Ready is not null) updateRestart.Text = $"Restart to update to {updates.Ready.Version}";
+        }
+    }
+    private UpdatePhase announced;
+    private void UpdatesChanged()
+    {
+        RefreshUpdateUi();
+        if (updates.Phase == UpdatePhase.Ready && announced != UpdatePhase.Ready)
+            tray.ShowBalloonTip(8000, "A Nag update is ready", $"Version {updates.Ready?.Version} is downloaded. Right-click the Nag icon and choose Restart to update, or it installs the next time Nag starts.", ToolTipIcon.Info);
+        announced = updates.Phase;
+    }
+    // Restarting briefly stops reminders and app locks, so it's always the user's call, and asks first during a lock.
+    private void RestartToUpdate()
+    {
+        if (updates.Ready is null) return;
+        if (!demo && state.Locks.Any(l => l.Active(DateTimeOffset.UtcNow, state.Reminders))
+            && MessageBox.Show(this, "Restarting stops active app locks for a few seconds. Restart to update anyway?", "Nag", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        try
+        {
+            string executable = updates.Install();
+            UpdateService.Relaunch(executable, Visible ? [] : ["--background"]);
+            Exit();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        { MessageBox.Show(this, "Nag could not install the update. Your current version is unchanged.\n\n" + ex.Message, "Nag", MessageBoxButtons.OK, MessageBoxIcon.Error); }
     }
     private void SetLogin(bool enabled)
     {
@@ -317,11 +376,12 @@ public sealed class MainWindow : Form
     {
         if (!demo && state.Locks.Any(l => l.Active(DateTimeOffset.UtcNow, state.Reminders))
             && MessageBox.Show(this, "Quitting stops active app locks and reminders. Quit anyway?", "Nag", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-        exiting = true; nagPanel?.Dispose(); tray.Visible = false; Close();
+        Exit();
     }
+    private void Exit() { exiting = true; nagPanel?.Dispose(); tray.Visible = false; Close(); }
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { timer.Stop(); timer.Dispose(); tray.Dispose(); nagPanel?.Dispose(); }
+        if (disposing) { timer.Stop(); timer.Dispose(); updates.Dispose(); tray.Dispose(); nagPanel?.Dispose(); }
         base.Dispose(disposing);
     }
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();

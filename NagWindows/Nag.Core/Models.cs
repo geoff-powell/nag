@@ -112,6 +112,8 @@ public sealed record Settings
     [JsonRequired] public bool QuietEnabled { get; set; }
     [JsonRequired] public int QuietStartHour { get; set; } = 22;
     [JsonRequired] public int QuietEndHour { get; set; } = 8;
+    // Not required, so stores written before updates existed still load.
+    public bool AutoUpdate { get; set; } = true;
     public bool IsQuiet(DateTimeOffset now) => IsQuietHour(now.LocalDateTime.Hour);
     private bool IsQuietHour(int hour) => QuietEnabled && QuietStartHour != QuietEndHour
         && (QuietStartHour < QuietEndHour ? hour >= QuietStartHour && hour < QuietEndHour

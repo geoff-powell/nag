@@ -165,4 +165,117 @@ try
     });
 }
 finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+// Updates. A fake server stands in for GitHub; nothing here touches the network.
+string updateRoot = Path.Combine(Path.GetTempPath(), "nag-update-tests-" + Guid.NewGuid());
+try
+{
+    const string zipUrl = UpdateManifest.AllowedPrefix + "v1.1-4000200/Nag-win-x64-1.1-4000200.zip";
+    byte[] MakeZip(params (string Name, string Text)[] files)
+    {
+        using var buffer = new MemoryStream();
+        using (var archive = new System.IO.Compression.ZipArchive(buffer, System.IO.Compression.ZipArchiveMode.Create, true))
+            foreach (var (name, text) in files)
+            {
+                using var writer = new StreamWriter(archive.CreateEntry(name).Open()); writer.Write(text);
+            }
+        return buffer.ToArray();
+    }
+    string ManifestJson(byte[] zip, long build = 4000200, string url = zipUrl, string? sha = null) =>
+        $$"""{"version":"1.1","build":{{build}},"url":"{{url}}","sha256":"{{sha ?? Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(zip)).ToLowerInvariant()}}","size":{{zip.Length}}}""";
+    UpdateClient ClientFor(string manifest, byte[] zip, string name)
+    {
+        var handler = new FakeHandler(url => url.EndsWith(".json") ? System.Text.Encoding.UTF8.GetBytes(manifest) : zip);
+        return new(new HttpClient(handler), UpdateClient.DefaultManifestUrl, Path.Combine(updateRoot, name));
+    }
+
+    Check("app version reads the build from the informational version", () =>
+    {
+        Equal(new AppVersion("1.0.1", 4000100), AppVersion.Parse("1.0.1+4000100"));
+        Equal(false, AppVersion.Parse("1.0.0").IsRelease);
+        Equal(false, AppVersion.Parse("1.0.0+abcdef").IsRelease);
+        Equal(false, AppVersion.Parse(null).IsRelease);
+    });
+    Check("manifest accepts only GitHub release zips with a SHA-256", () =>
+    {
+        var zip = MakeZip(("Nag.exe", "new"));
+        Equal("1.1", UpdateManifest.Parse(ManifestJson(zip)).Version);
+        foreach (string bad in new[] { ManifestJson(zip, url: "https://example.com/Nag.zip"), ManifestJson(zip, url: "http://github.com/geoff-powell/nag/releases/download/x/Nag.zip"),
+            ManifestJson(zip, sha: "abc"), ManifestJson(zip, build: 0), "{}", "not json" })
+        {
+            try { UpdateManifest.Parse(bad); throw new Exception("Accepted: " + bad); } catch (InvalidDataException) { }
+        }
+    });
+    Check("check reports only a newer build", () =>
+    {
+        var zip = MakeZip(("Nag.exe", "new")); var client = ClientFor(ManifestJson(zip), zip, "check");
+        Equal(true, client.CheckAsync(4000100).GetAwaiter().GetResult() is { Build: 4000200 });
+        Equal(true, client.CheckAsync(4000200).GetAwaiter().GetResult() is null);
+        Equal(true, client.CheckAsync(4000300).GetAwaiter().GetResult() is null);
+    });
+    Check("download verifies the hash and stages the unpacked update", () =>
+    {
+        var zip = MakeZip(("Nag.exe", "new"), ("README.md", "readme")); var client = ClientFor(ManifestJson(zip), zip, "stage");
+        var manifest = client.CheckAsync(1).GetAwaiter().GetResult()!;
+        var staged = client.DownloadAsync(manifest).GetAwaiter().GetResult();
+        Equal("new", File.ReadAllText(Path.Combine(staged.Directory, "Nag.exe")));
+        Equal(4000200L, StagedUpdate.Find(client.StagingRoot, 4000100)!.Build);
+        Equal(true, StagedUpdate.Find(client.StagingRoot, 4000200) is null);
+        Equal(false, Directory.Exists(staged.Directory));
+    });
+    Check("a download that doesn't match its hash is rejected and leaves nothing staged", () =>
+    {
+        var zip = MakeZip(("Nag.exe", "new")); var tampered = MakeZip(("Nag.exe", "evil"));
+        var client = ClientFor(ManifestJson(zip), tampered, "tamper");
+        var manifest = client.CheckAsync(1).GetAwaiter().GetResult()!;
+        try { client.DownloadAsync(manifest).GetAwaiter().GetResult(); throw new Exception("Tampered zip accepted"); } catch (InvalidDataException) { }
+        Equal(true, StagedUpdate.Find(client.StagingRoot, 1) is null);
+        Equal(0, Directory.Exists(client.StagingRoot) ? Directory.GetFileSystemEntries(client.StagingRoot).Length : 0);
+    });
+    Check("an update without Nag.exe or with paths outside its folder is rejected", () =>
+    {
+        foreach (var zip in new[] { MakeZip(("README.md", "x")), MakeZip(("Nag.exe", "x"), ("../outside.txt", "x")) })
+        {
+            var client = ClientFor(ManifestJson(zip), zip, "bad-zip-" + Guid.NewGuid().ToString("N"));
+            try { client.DownloadAsync(client.CheckAsync(1).GetAwaiter().GetResult()!).GetAwaiter().GetResult(); throw new Exception("Bad zip accepted"); }
+            catch (InvalidDataException) { }
+        }
+        Equal(false, File.Exists(Path.Combine(updateRoot, "outside.txt")));
+    });
+    Check("install replaces files, keeps the old ones aside, and cleans up later", () =>
+    {
+        var zip = MakeZip(("Nag.exe", "new"), ("README.md", "readme")); var client = ClientFor(ManifestJson(zip), zip, "install");
+        var staged = client.DownloadAsync(client.CheckAsync(1).GetAwaiter().GetResult()!).GetAwaiter().GetResult();
+        string app = Path.Combine(updateRoot, "app"); Directory.CreateDirectory(app);
+        File.WriteAllText(Path.Combine(app, "Nag.exe"), "old"); File.WriteAllText(Path.Combine(app, "notes.txt"), "mine");
+        UpdateInstaller.Install(staged, app);
+        Equal("new", File.ReadAllText(Path.Combine(app, "Nag.exe"))); Equal("readme", File.ReadAllText(Path.Combine(app, "README.md")));
+        Equal("old", File.ReadAllText(Path.Combine(app, "Nag.exe.old"))); Equal("mine", File.ReadAllText(Path.Combine(app, "notes.txt")));
+        Equal(false, Directory.Exists(staged.Directory));
+        UpdateInstaller.CleanUp(app);
+        Equal(false, File.Exists(Path.Combine(app, "Nag.exe.old"))); Equal(true, File.Exists(Path.Combine(app, "Nag.exe")));
+    });
+    Check("a failed install restores the previous files", () =>
+    {
+        var zip = MakeZip(("Nag.exe", "new"), ("data/readme.txt", "x")); var client = ClientFor(ManifestJson(zip), zip, "rollback");
+        var staged = client.DownloadAsync(client.CheckAsync(1).GetAwaiter().GetResult()!).GetAwaiter().GetResult();
+        string app = Path.Combine(updateRoot, "app-rollback"); Directory.CreateDirectory(app);
+        File.WriteAllText(Path.Combine(app, "Nag.exe"), "old");
+        File.WriteAllText(Path.Combine(app, "data"), "a file where the update needs a folder");
+        try { UpdateInstaller.Install(staged, app); throw new Exception("Install should fail"); } catch (IOException) { }
+        Equal("old", File.ReadAllText(Path.Combine(app, "Nag.exe")));
+        Equal(false, File.Exists(Path.Combine(app, "Nag.exe.old")));
+    });
+    Check("settings from before updates existed load with automatic updates on", () =>
+    {
+        var json = System.Text.Json.JsonSerializer.Serialize(new State(), Store.Json).Replace("\"AutoUpdate\": true", "\"Unused\": 0", StringComparison.Ordinal);
+        Equal(true, System.Text.Json.JsonSerializer.Deserialize<State>(json, Store.Json)!.Settings.AutoUpdate);
+    });
+}
+finally { if (Directory.Exists(updateRoot)) Directory.Delete(updateRoot, true); }
 Console.WriteLine($"{passed} checks passed.");
+
+sealed class FakeHandler(Func<string, byte[]> respond) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+        Task.FromResult(new HttpResponseMessage { Content = new ByteArrayContent(respond(request.RequestUri!.AbsoluteUri)) });
+}
