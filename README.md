@@ -210,7 +210,7 @@ Mac deploys don't.
 
 #### Google Play
 
-The Android job also uploads a signed app bundle to the Play Console **alpha** (closed testing)
+The Android job also uploads a signed app bundle to the Play Console **internal testing**
 track for package `com.greenmiststudios.nag`, using the same build number. It needs these secrets:
 
 | Secret | What it is |
@@ -232,9 +232,12 @@ gh secret set ANDROID_UPLOAD_KEY_PASSWORD
 ```
 
 **2. First upload by hand.** The Play API can't create an app, so in
-[Play Console](https://play.google.com/console) choose **Create app**, then set up **Closed
-testing → Alpha** with a tester list. Build a signed bundle locally and upload it to that track,
-accepting Play App Signing:
+[Play Console](https://play.google.com/console) choose **Create app**, then set up **Internal
+testing** with a tester list. Build a signed bundle locally, upload it to that track, accept Play
+App Signing, and roll out the release. Until the app's first release is rolled out, Play rejects
+completed releases from the API. If Deploy needs to run before then, set the repository variable
+`PLAY_RELEASE_STATUS` to `draft` (`gh variable set PLAY_RELEASE_STATUS --body draft`) and delete
+it afterwards.
 
 ```sh
 cd NagAndroid
