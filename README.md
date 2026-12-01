@@ -211,7 +211,7 @@ Mac deploys don't.
 #### Google Play
 
 The Android job also uploads a signed app bundle to the Play Console **alpha** (closed testing)
-track for package `dev.nag.android`, using the same build number. It needs these secrets:
+track for package `com.greenmiststudios.nag`, using the same build number. It needs these secrets:
 
 | Secret | What it is |
 | --- | --- |

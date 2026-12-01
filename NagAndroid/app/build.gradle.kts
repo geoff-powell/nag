@@ -22,7 +22,7 @@ android {
     namespace = "dev.nag.android"
     compileSdk = 36
     defaultConfig {
-        applicationId = "dev.nag.android"
+        applicationId = "com.greenmiststudios.nag"
         minSdk = 26
         targetSdk = 36
         versionCode = androidBuildNumber.get()
