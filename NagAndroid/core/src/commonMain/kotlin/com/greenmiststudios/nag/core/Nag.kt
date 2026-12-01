@@ -153,8 +153,9 @@ data class NagState(val nags: List<Nag> = emptyList(), val quiet: QuietHours? = 
         val today = date(now)
         val open = nags.filterNot { it.archived }
         val (due, future) = open.partition { !it.completed && it.due <= now }
-        val (done, later) = future.partition { it.completed || it.lastCompleted?.let(::date) == today }
-        return NagGroups(due.sortedBy { it.due }, later.sortedBy { it.due },
+        val (done, upcoming) = future.partition { it.completed || it.lastCompleted?.let(::date) == today }
+        val (later, distant) = upcoming.partition { it.due - now <= FUTURE_HORIZON }
+        return NagGroups(due.sortedBy { it.due }, later.sortedBy { it.due }, distant.sortedBy { it.due },
             done.sortedByDescending { it.lastCompleted }, nags.filter { it.archived })
     }
 
@@ -183,4 +184,12 @@ data class NagState(val nags: List<Nag> = emptyList(), val quiet: QuietHours? = 
         fun decode(text: String): NagState = Json.decodeFromString(text)
     }
 }
-data class NagGroups(val now: List<Nag>, val later: List<Nag>, val done: List<Nag>, val archived: List<Nag>)
+data class NagGroups(
+    val now: List<Nag>,
+    val later: List<Nag>,
+    val future: List<Nag>,
+    val done: List<Nag>,
+    val archived: List<Nag>,
+)
+
+const val FUTURE_HORIZON = 24 * 60 * 60_000L

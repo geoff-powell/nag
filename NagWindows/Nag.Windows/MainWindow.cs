@@ -142,8 +142,15 @@ public sealed class MainWindow : Form
         var reminders = state.Reminders.Where(n => filter switch { "Open" => !n.Finished && !n.Archived, "Due" => n.Outstanding(now), "Done" => n.Finished && !n.Archived, _ => true })
             .OrderBy(n => n.Archived).ThenBy(n => n.Finished).ThenBy(n => n.Due).ToList();
         if (reminders.Count == 0) AddText("A little breathing room.", "Add something you want to follow through on. Nag will keep it in sight until it's done.");
+        string? section = null;
         foreach (var reminder in reminders)
         {
+            string name = Section(reminder, now);
+            if (name != section)
+            {
+                section = name;
+                var heading = Label(name.ToUpperInvariant(), 9, true); heading.ForeColor = Accent; heading.Margin = new(0, 8, 0, 8); body.Controls.Add(heading);
+            }
             var card = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false,
                 BackColor = Color.White, Padding = new(18), Margin = new(0, 0, 0, 12), BorderStyle = BorderStyle.FixedSingle };
             var status = Label($"{reminder.Status(now).ToUpperInvariant()}  ·  {reminder.Due:g}  ·  {reminder.Repeat}", 9);
@@ -178,6 +185,8 @@ public sealed class MainWindow : Form
             card.Controls.Add(controls); body.Controls.Add(card);
         }
     }
+    private static string Section(Reminder reminder, DateTimeOffset now) =>
+        reminder.Archived ? "Archived" : reminder.Finished ? "Done" : reminder.Outstanding(now) ? "Now" : reminder.Future(now) ? "Future" : "Coming up";
     private void AddText(string title, string description)
     {
         body.Controls.Add(Label(title, 18, true));

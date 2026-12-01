@@ -28,8 +28,11 @@ public sealed record Reminder
 
     // `now` is an instant; Due and quiet hours compare against its local wall clock.
     public bool Outstanding(DateTimeOffset now) => !Archived && !Finished && Due <= now.LocalDateTime;
+    public static readonly TimeSpan FutureHorizon = TimeSpan.FromHours(24);
+    // Not due within the next 24 hours.
+    public bool Future(DateTimeOffset now) => !Archived && !Finished && Due - now.LocalDateTime > FutureHorizon;
     public bool Snoozed(DateTimeOffset now) => Outstanding(now) && SnoozedUntil > now;
-    public string Status(DateTimeOffset now) => Archived ? "Archived" : Finished ? "Done" : Snoozed(now) ? "Snoozed" : Outstanding(now) ? "Due" : "Upcoming";
+    public string Status(DateTimeOffset now) => Archived ? "Archived" : Finished ? "Done" : Snoozed(now) ? "Snoozed" : Outstanding(now) ? "Due" : Future(now) ? "Future" : "Upcoming";
     public double NotificationInterval(DateTimeOffset now)
     {
         double overdue = Math.Max(0, (now.LocalDateTime - Due).TotalMinutes);

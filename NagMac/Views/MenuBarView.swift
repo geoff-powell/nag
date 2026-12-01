@@ -168,10 +168,11 @@ private struct MenuNagRow: View {
     }
 }
 
-/// Splits nags into due now, coming up, and done today.
+/// Splits nags into due now, coming up within 24 hours, future, and done today.
 struct MacNagGroups {
     var now: [NagTask] = []
     var later: [NagTask] = []
+    var future: [NagTask] = []
     var done: [NagTask] = []
     var archived: [NagTask] = []
 
@@ -183,12 +184,15 @@ struct MacNagGroups {
                 now.append(task)
             } else if task.isFinished || task.lastCompletedAt.map({ calendar.isDate($0, inSameDayAs: date) }) == true {
                 done.append(task)
+            } else if task.isFuture(at: date) {
+                future.append(task)
             } else {
                 later.append(task)
             }
         }
         now.sort { $0.startAt < $1.startAt }
         later.sort { $0.startAt < $1.startAt }
+        future.sort { $0.startAt < $1.startAt }
         done.sort { ($0.lastCompletedAt ?? .distantPast) > ($1.lastCompletedAt ?? .distantPast) }
     }
 }
