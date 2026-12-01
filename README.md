@@ -257,6 +257,54 @@ gh secret set PLAY_SERVICE_ACCOUNT_JSON < service-account.json
 
 Without these secrets, Android still builds the debug APK for the GitHub release and the run reports
 which Play secrets are missing.
+
+#### Automatic updates (Mac and Windows)
+
+The Mac and Windows apps check for a newer version about every six hours and download it in the
+background. They don't install it unannounced: Nag says an update is ready, and you restart when it
+suits you. If you don't, it installs the next time Nag quits (Mac) or starts (Windows). Restarting is
+held back on the Mac while a strict lock is on, and Windows asks first during a lock.
+
+Each Deploy refreshes two files on a fixed GitHub release named `updates`, which the apps read, so they
+don't depend on which release is the latest:
+
+| File | Read by | Made by |
+| --- | --- | --- |
+| `appcast.xml` | Mac (Sparkle) | `scripts/make-appcast.sh`, in the Mac job |
+| `windows-update.json` | Windows | `NagWindows/write-update-manifest.ps1`, in the Windows job |
+
+- **Mac** uses [Sparkle](https://sparkle-project.org). The appcast carries an EdDSA signature for the
+  zip, and Sparkle rejects a download that doesn't verify against the public key (`SUPublicEDKey`) in
+  `Config/NagMac-Info.plist`. Notarization still applies. Debug builds never update.
+- **Windows** isn't code signed. The manifest carries the zip's SHA-256 and the app checks the
+  download against it, only accepts files hosted on this repository's releases, then swaps the files in
+  (the running `Nag.exe` is renamed to `Nag.exe.old` and removed next start). Local builds have no
+  build number and never update. The checksum catches corrupted or swapped downloads, but it comes
+  from the same release as the zip, so it isn't a substitute for code signing.
+- Only Deploy publishes feeds. A Mac release made by `scripts/release-mac.sh` on your machine isn't
+  offered to installed copies.
+
+The Mac job needs one more secret, the private half of the update signing key:
+
+| Secret | What it is |
+| --- | --- |
+| `SPARKLE_ED_PRIVATE_KEY` | The text of the Sparkle EdDSA private key |
+
+Without it the Mac build still ships and Deploy warns that installed copies won't be offered it.
+The matching public key is already in `Config/NagMac-Info.plist`. To set up or replace the key pair,
+download a [Sparkle release](https://github.com/sparkle-project/Sparkle/releases) and run:
+
+```sh
+./bin/generate_keys --account nag-updates            # creates the key in your keychain, prints the public key
+./bin/generate_keys --account nag-updates -x key.txt # exports the private key
+gh secret set SPARKLE_ED_PRIVATE_KEY < key.txt
+rm key.txt
+```
+
+Keep a backup of the private key somewhere safe. If you lose it, installed copies can't verify updates
+signed with a new key, so they would have to be reinstalled by hand. Replacing the public key in
+`Config/NagMac-Info.plist` takes a release that is still signed with the old key.
+
 ## How it works
 
 ```

@@ -1,8 +1,10 @@
 name: Deploy
 
-# Uploads the iPhone app to TestFlight, notarizes the Mac app, and uploads the Android app to the
-# Play Console internal testing track, then publishes one GitHub release for the deploy with the Mac zip and
-# Android debug APK attached. Runs after main Tests passes, from
+# Uploads the iPhone app to TestFlight, notarizes the Mac app, builds the Windows app, and uploads the
+# Android app to the Play Console internal testing track, then publishes one GitHub release for the deploy
+# with the Mac zip, Windows zip and Android debug APK attached. The Mac and Windows apps update
+# themselves from feeds (appcast.xml, windows-update.json) that each deploy refreshes on the "updates"
+# release. Runs after main Tests passes, from
 # Actions > Deploy > Run workflow, or when you push a tag like v1.0.
 # Required secrets are listed in the README under "Deploying from GitHub Actions".
 
@@ -12,7 +14,7 @@ on:
       platform:
         description: What to deploy
         type: choice
-        options: [all, both, iphone, mac, android]
+        options: [all, both, iphone, mac, android, windows]
         default: all
   push:
     tags: ["v*"]
@@ -51,6 +53,7 @@ jobs:
       iphone: ${{ steps.secrets.outputs.iphone }}
       mac: ${{ steps.secrets.outputs.mac }}
       play: ${{ steps.secrets.outputs.play }}
+      sparkle: ${{ steps.secrets.outputs.sparkle }}
       missing: ${{ steps.secrets.outputs.missing }}
       version: ${{ steps.version.outputs.version }}
       build: ${{ steps.version.outputs.build }}
@@ -69,6 +72,7 @@ jobs:
           SIGNING_CERTS_P12_BASE64: ${{ secrets.SIGNING_CERTS_P12_BASE64 }}
           SIGNING_CERTS_P12_PASSWORD: ${{ secrets.SIGNING_CERTS_P12_PASSWORD }}
           MAC_PROFILE_BASE64: ${{ secrets.MAC_PROFILE_BASE64 }}
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
           PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           ANDROID_UPLOAD_KEYSTORE_BASE64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
           ANDROID_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
@@ -84,7 +88,7 @@ jobs:
             echo "${empty[*]}"
           }
           shared=(ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8_BASE64 SIGNING_CERTS_P12_BASE64 SIGNING_CERTS_P12_PASSWORD)
-          iphone=false mac=false play=false missing=""
+          iphone=false mac=false play=false sparkle=false missing=""
           if [[ "$DEPLOY_IPHONE" == true ]]; then
             need="$(empty_of "${shared[@]}")"
             if [[ -z "$need" ]]; then iphone=true; else missing+="iPhone needs $need. "; fi
@@ -92,6 +96,14 @@ jobs:
           if [[ "$DEPLOY_MAC" == true ]]; then
             need="$(empty_of "${shared[@]}" MAC_PROFILE_BASE64)"
             if [[ -z "$need" ]]; then mac=true; else missing+="Mac needs $need. "; fi
+          fi
+          # Without the update signing key the Mac app still ships, but installed copies won't be offered it.
+          if [[ "$mac" == true ]]; then
+            if [[ -n "$SPARKLE_ED_PRIVATE_KEY" ]]; then
+              sparkle=true
+            else
+              echo "::warning::SPARKLE_ED_PRIVATE_KEY isn't set, so this Mac build won't be offered to installed copies. See README > Automatic updates."
+            fi
           fi
           # Without these, Android still builds the debug APK for the release but skips Play.
           if [[ "$DEPLOY_ANDROID" == true ]]; then
@@ -103,6 +115,7 @@ jobs:
             echo "iphone=$iphone"
             echo "mac=$mac"
             echo "play=$play"
+            echo "sparkle=$sparkle"
             echo "missing=$missing"
           } >> "$GITHUB_OUTPUT"
 
@@ -210,6 +223,36 @@ jobs:
           path: build/mac/Nag-*.zip
           if-no-files-found: error
 
+      # The appcast is what installed copies read. Its download link points at the release this deploy
+      # publishes, and Sparkle checks the zip against the public key in the app, so only this key signs updates.
+      - name: Sign the update for Sparkle
+        if: needs.preflight.outputs.sparkle == 'true'
+        env:
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+          VERSION: ${{ needs.preflight.outputs.version }}
+          BUILD: ${{ needs.preflight.outputs.build }}
+          TAG: ${{ needs.preflight.outputs.tag }}
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/sparkle.tar.xz" \
+            https://github.com/sparkle-project/Sparkle/releases/download/2.10.1/Sparkle-2.10.1.tar.xz
+          echo "1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27  $RUNNER_TEMP/sparkle.tar.xz" | shasum -a 256 -c
+          mkdir "$RUNNER_TEMP/sparkle"
+          tar -xf "$RUNNER_TEMP/sparkle.tar.xz" -C "$RUNNER_TEMP/sparkle"
+          zip="Nag-$VERSION-$BUILD.zip"
+          SPARKLE_BIN="$RUNNER_TEMP/sparkle/bin" scripts/make-appcast.sh \
+            "build/mac/$zip" "$VERSION" "$BUILD" \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$TAG/$zip" \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG" \
+            build/mac/appcast.xml
+
+      - name: Keep the appcast
+        if: needs.preflight.outputs.sparkle == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-appcast
+          path: build/mac/appcast.xml
+          if-no-files-found: error
+
       - name: Keep logs
         if: failure()
         uses: actions/upload-artifact@v4
@@ -288,12 +331,62 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/upload.jks"
 
+  windows:
+    name: Windows portable build
+    needs: preflight
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'windows'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.DEPLOY_SHA }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Core regression checks
+        run: dotnet run --project NagWindows/Nag.Core.Tests -c Release
+
+      # The build number goes into the exe, so an installed copy knows whether the latest release is newer.
+      - name: Package the app
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+          BUILD: ${{ needs.preflight.outputs.build }}
+          TAG: ${{ needs.preflight.outputs.tag }}
+        run: |
+          ./NagWindows/build.ps1 -Version $env:VERSION -Build $env:BUILD
+          $name = "Nag-Windows-$env:VERSION-$env:BUILD-x64.zip"
+          Move-Item build/Nag-win-x64.zip "build/$name"
+          # Installed copies read this to find the latest build, and check the download against its SHA-256.
+          ./NagWindows/write-update-manifest.ps1 -Archive "build/$name" -Version $env:VERSION -Build $env:BUILD `
+            -Url "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/$env:TAG/$name" `
+            -NotesUrl "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/tag/$env:TAG" `
+            -Output build/windows-update.json
+      - name: Keep the app for the release
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-app
+          path: build/Nag-Windows-*.zip
+          if-no-files-found: error
+      - name: Keep the update manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-manifest
+          path: build/windows-update.json
+          if-no-files-found: error
+
   # One release per deploy, covering whichever platforms shipped. If one failed, the run is still
   # red, and the release records what did go out.
   release:
     name: GitHub release
-    needs: [preflight, iphone, mac, android]
-    if: ${{ !cancelled() && (needs.iphone.result == 'success' || needs.mac.result == 'success' || needs.android.result == 'success') }}
+    needs: [preflight, iphone, mac, android, windows]
+    if: ${{ !cancelled() && (needs.iphone.result == 'success' || needs.mac.result == 'success' || needs.android.result == 'success' || needs.windows.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -312,6 +405,27 @@ jobs:
           name: android-app
           path: dist
 
+      - name: Download the Windows app
+        if: needs.windows.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-app
+          path: dist
+
+      - name: Download the Mac appcast
+        if: needs.mac.result == 'success' && needs.preflight.outputs.sparkle == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: mac-appcast
+          path: feeds
+
+      - name: Download the Windows update manifest
+        if: needs.windows.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-manifest
+          path: feeds
+
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -322,6 +436,7 @@ jobs:
           IPHONE: ${{ needs.iphone.result }}
           MAC: ${{ needs.mac.result }}
           ANDROID: ${{ needs.android.result }}
+          WINDOWS: ${{ needs.windows.result }}
           PLAY: ${{ needs.preflight.outputs.play }}
         run: |
           notes="$RUNNER_TEMP/notes.md"
@@ -331,6 +446,9 @@ jobs:
             fi
             if [[ "$MAC" == success ]]; then
               echo "- **Mac:** download the zip below, unzip it, and move Nag to Applications. Signed with Developer ID and notarized by Apple."
+            fi
+            if [[ "$WINDOWS" == success ]]; then
+              echo "- **Windows:** download the zip below, unzip it, and run Nag.exe from a folder you'll keep. It isn't code signed, so Windows SmartScreen may ask you to confirm. Installed copies update themselves."
             fi
             if [[ "$ANDROID" == success ]]; then
               echo "- **Android:** download the debug APK below to sideload. Updates may require uninstalling a previous build if the signing key differs."
@@ -365,3 +483,26 @@ jobs:
               --generate-notes
             echo "Released $TAG."
           fi
+
+      # Installed Mac and Windows apps read these two files from one fixed release, so they don't depend on
+      # which release is the latest. They go up only after this deploy's own release has its assets.
+      - name: Publish update feeds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          shopt -s nullglob
+          feeds=(feeds/*)
+          if (( ${#feeds[@]} == 0 )); then
+            echo "No update feeds from this deploy."
+            exit 0
+          fi
+          if ! gh release view updates > /dev/null 2>&1; then
+            gh release create updates \
+              --target "$DEPLOY_SHA" \
+              --title "Update feeds" \
+              --notes "Read by the Mac and Windows apps to find new versions. Each deploy replaces these files. Don't delete this release." \
+              --latest=false
+          fi
+          gh release upload updates "${feeds[@]}" --clobber
+          echo "Updated ${feeds[*]}."

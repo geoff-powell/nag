@@ -3,6 +3,7 @@ import SwiftUI
 
 struct MacSettingsView: View {
     @Environment(MacModel.self) private var model
+    @Environment(AppUpdater.self) private var updater
     @AppStorage(NagPanelController.showPanelKey) private var showNagPanel = true
     @State private var loginError: String?
 
@@ -84,6 +85,8 @@ struct MacSettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
+            updatesSection
+
             MCPSettingsSection()
 
             Section {
@@ -94,6 +97,49 @@ struct MacSettingsView: View {
         .formStyle(.grouped)
         .navigationTitle("Settings")
         .task { await model.refreshPermissions() }
+    }
+
+    @ViewBuilder
+    private var updatesSection: some View {
+        @Bindable var updater = updater
+        Section {
+            LabeledContent("Version", value: updater.version)
+            if updater.phase != .unavailable {
+                Toggle("Check for updates automatically", isOn: $updater.automaticallyChecks)
+                LabeledContent("Status", value: updateStatus)
+                HStack {
+                    if case .ready(let version) = updater.phase {
+                        Button("Restart to update to \(version)") { updater.restartToUpdate() }
+                            .disabled(model.strictEngagedLock != nil)
+                    }
+                    Button("Check for updates") { updater.checkNow() }
+                        .disabled(!updater.canCheck || updater.phase == .checking || updater.isReady)
+                }
+            }
+        } header: {
+            Text("Updates")
+        } footer: {
+            Text(updatesFooter)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var updateStatus: String {
+        switch updater.phase {
+        case .unavailable: "Off in development builds"
+        case .idle: updater.lastChecked.map { "Checked \($0.formatted(.relative(presentation: .named)))" } ?? "Checks every few hours"
+        case .checking: "Checking…"
+        case .upToDate: "Nag is up to date"
+        case .ready(let version): "Version \(version) is ready"
+        case .failed(let message): "Couldn't check: \(message)"
+        }
+    }
+
+    private var updatesFooter: String {
+        if model.strictEngagedLock != nil, updater.isReady {
+            return "The update waits until the strict lock is off. Nag can't restart while it's on."
+        }
+        return "Nag downloads updates in the background and asks before installing. If you don't restart, the update installs the next time Nag quits."
     }
 
     private var focusFilterLabel: String {

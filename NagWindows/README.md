@@ -4,13 +4,19 @@ A standalone native Windows app built with C# and Windows Forms on .NET 10. No a
 
 ## Run
 
-Extract `Nag-win-x64.zip` and open `Nag.exe`. The portable download includes .NET. Keep the app in a stable folder before enabling **Settings → Enable open at login**. Code signing and an installer are not configured.
+Extract `Nag-win-x64.zip` and open `Nag.exe`. The portable download includes .NET. Keep the app in a stable folder before enabling **Settings → Enable open at login**. Code signing and an installer are not configured, so Windows SmartScreen may ask you to confirm the first run.
 
 Create nags with a title, notes, start time, repeat, escalation and snooze allowance. Supported repeats: once, daily, weekdays and weekly. Completing repeating nags skips missed occurrences and retains the scheduled local time. Future repeating nags cannot be completed early. Reopen finished one-off nags from the Done filter.
 
 Closing the window keeps Nag in the notification area. Right-click its tray icon to open, add a nag or quit. A small always-on-top panel keeps due nags visible. Quiet hours suppress notifications and the panel, including across midnight; equal start/end hours disable the quiet interval, matching NagCore. Windows Do not disturb can silence notification balloons; Nag cannot bypass it. Nag must be running and the user logged in; it does not wake a sleeping PC.
 
 App locks target selected `.exe` paths, either for a timer or while any nag is due. Snoozing does not clear an outstanding nag. Nag minimizes matching foreground apps without terminating them or discarding work, checking every two seconds. Emergency unlock suspends a lock for five minutes. You can disable locks or quit Nag. Windows system apps and Nag itself cannot be selected. Elevated apps that cannot be inspected, packaged apps without an accessible executable, websites and other Windows sessions are not covered. This is a voluntary focus aid, not a security boundary.
+
+## Updates
+
+Release builds check for a newer version about every six hours (first check a minute after Nag starts) and download it in the background. Nag then shows a notification and a **Restart to update** item in the tray menu and in **Settings → Updates**. If you don't restart, the update installs the next time Nag starts. Restarting during an active app lock asks first, because Nag stops enforcing the lock for a few seconds. Turn off **Check for updates automatically** in Settings to stop scheduled checks; **Check for updates** still works.
+
+The feed is `windows-update.json` on the repository's `updates` release. Nag only accepts a zip hosted on this repository's releases, checks its size and SHA-256 against the manifest, unpacks it into `%LOCALAPPDATA%\Nag\updates`, and then replaces the files next to `Nag.exe`. The previous files are kept as `*.old` until the next start, and restored if the swap fails. The app folder must be writable, so keep Nag in a folder you own rather than Program Files. Builds without a build number (local builds, `--demo`, or `NAG_WINDOWS_HOME`) never update.
 
 ## Data and isolation
 

@@ -3,6 +3,7 @@ import SwiftUI
 
 struct MenuBarView: View {
     @Environment(MacModel.self) private var model
+    @Environment(AppUpdater.self) private var updater
     @State private var quickTitle = ""
     @State private var undo: (taskID: UUID, deadline: Date)?
 
@@ -86,6 +87,17 @@ struct MenuBarView: View {
                         }
                     }
                     .controlSize(.small)
+                }
+            }
+
+            if case .ready(let version) = updater.phase {
+                HStack(spacing: Space.s) {
+                    Label("Nag \(version) is ready", systemImage: "arrow.down.circle")
+                    Spacer()
+                    Button("Restart to update") { updater.restartToUpdate() }
+                        .controlSize(.small)
+                        .disabled(model.strictEngagedLock != nil)
+                        .help(model.strictEngagedLock.map { "“\($0.name)” is in strict mode. Update once it's off." } ?? "Install the update and relaunch")
                 }
             }
 

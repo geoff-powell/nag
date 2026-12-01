@@ -13,6 +13,13 @@ internal static class Program
         string directory = Environment.GetEnvironmentVariable("NAG_WINDOWS_HOME")
             ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nag");
         directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+        // An update restarts Nag and waits here for the old process to exit, so it doesn't see the old one's lock.
+        int wait = Array.IndexOf(args, UpdateService.WaitFlag);
+        if (wait >= 0 && wait + 1 < args.Length && int.TryParse(args[wait + 1], out int previous))
+        {
+            try { using var old = System.Diagnostics.Process.GetProcessById(previous); old.WaitForExit(30_000); }
+            catch (ArgumentException) { } // already gone
+        }
         var store = new Store(directory);
         string identity = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(store.FilePath).ToUpperInvariant())));
         using var mutex = new Mutex(true, @"Local\Nag.Windows." + identity, out bool created);
@@ -24,6 +31,8 @@ internal static class Program
         try
         {
             bool demo = args.Contains("--demo");
+            bool isolated = demo || Environment.GetEnvironmentVariable("NAG_WINDOWS_HOME") is not null;
+            if (!isolated && UpdateService.ApplyAtStartup(directory, args)) return;
             if (demo)
             {
                 if (Environment.GetEnvironmentVariable("NAG_WINDOWS_HOME") is null)
