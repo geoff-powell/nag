@@ -14,7 +14,7 @@ adb shell am start -n com.greenmiststudios.nag/.MainActivity
 
 On Windows, use `gradlew.bat`. The app supports Android 8.0 (API 26) and later.
 
-Android’s version name comes from `MARKETING_VERSION` in [Config/Base.xcconfig](../Config/Base.xcconfig), the same source as iOS and macOS. For Android uploads, pass an increasing Android build number with `-PnagAndroidVersionCode=123`. Local builds default to 1.
+Android’s version name comes from `MARKETING_VERSION` in [Config/Base.xcconfig](../Config/Base.xcconfig), the same source as iOS and macOS. The version code is the same build number the Apple apps use: `NAG_BUILD_NUMBER` when set, which Deploy sets for every platform, otherwise `CURRENT_PROJECT_VERSION` from the same file. For a manual upload, set `NAG_BUILD_NUMBER` higher than the last Deploy build.
 
 Open **Settings** to give Nag notification access. On Android 12 and later, allow exact alarms there if you want precise timing. Android may delay reminders when exact alarms are unavailable, and its idle-mode limits still apply. Quiet hours defer delivery until the local end time. Android restores reminder scheduling after reboot and package updates.
 

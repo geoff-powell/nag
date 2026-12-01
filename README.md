@@ -242,7 +242,7 @@ it afterwards.
 ```sh
 cd NagAndroid
 NAG_UPLOAD_KEYSTORE=../nag-upload.jks NAG_UPLOAD_KEYSTORE_PASSWORD=… NAG_UPLOAD_KEY_ALIAS=upload \
-  NAG_UPLOAD_KEY_PASSWORD=… ./gradlew -PnagAndroidVersionCode=1 :app:bundleRelease
+  NAG_UPLOAD_KEY_PASSWORD=… NAG_BUILD_NUMBER=1 ./gradlew :app:bundleRelease
 # app/build/outputs/bundle/release/app-release.aab
 ```
 

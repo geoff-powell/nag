@@ -5,16 +5,21 @@ plugins {
     id("app.cash.paparazzi")
 }
 val sharedConfig = providers.fileContents(rootProject.layout.projectDirectory.file("../Config/Base.xcconfig")).asText
-val marketingVersion = sharedConfig.map { config ->
-    val assignment = Regex("""MARKETING_VERSION\s*=\s*([0-9]+(?:\.[0-9]+){1,2})""")
+fun xcconfigValue(key: String, pattern: String) = sharedConfig.map { config ->
+    val assignment = Regex("""$key\s*=\s*($pattern)""")
     config.lineSequence().firstNotNullOfOrNull { assignment.matchEntire(it.trim())?.groupValues?.get(1) }
-        ?: error("Missing MARKETING_VERSION in Config/Base.xcconfig")
+        ?: error("Missing $key in Config/Base.xcconfig")
 }
-val androidBuildNumber = providers.gradleProperty("nagAndroidVersionCode").map {
-    val code = it.toIntOrNull()
-    require(code != null && code in 1..2_100_000_000) { "nagAndroidVersionCode must be between 1 and 2100000000" }
-    code
-}.orElse(1)
+val marketingVersion = xcconfigValue("MARKETING_VERSION", """[0-9]+(?:\.[0-9]+){1,2}""")
+// Same build number as the Apple apps: NAG_BUILD_NUMBER when set (Deploy sets it for every platform),
+// otherwise CURRENT_PROJECT_VERSION from Config/Base.xcconfig.
+val buildNumber = providers.environmentVariable("NAG_BUILD_NUMBER")
+    .orElse(xcconfigValue("CURRENT_PROJECT_VERSION", "[0-9]+"))
+    .map {
+        val code = it.toIntOrNull()
+        require(code != null && code in 1..2_100_000_000) { "NAG_BUILD_NUMBER must be between 1 and 2100000000" }
+        code
+    }
 // Play upload key. Release builds stay unsigned when NAG_UPLOAD_KEYSTORE isn't set.
 val uploadKeystore = providers.environmentVariable("NAG_UPLOAD_KEYSTORE").orNull
 
@@ -25,7 +30,7 @@ android {
         applicationId = "com.greenmiststudios.nag"
         minSdk = 26
         targetSdk = 36
-        versionCode = androidBuildNumber.get()
+        versionCode = buildNumber.get()
         versionName = marketingVersion.get()
     }
     if (uploadKeystore != null) {

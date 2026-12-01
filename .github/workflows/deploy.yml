@@ -246,8 +246,8 @@ jobs:
             NagAndroid/gradle/wrapper/gradle-wrapper.properties
       - name: Test and build the APK
         env:
-          BUILD: ${{ needs.preflight.outputs.build }}
-        run: ./gradlew --no-daemon --continue -PnagAndroidVersionCode="$BUILD" :core:jvmTest :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+          NAG_BUILD_NUMBER: ${{ needs.preflight.outputs.build }}
+        run: ./gradlew --no-daemon --continue :core:jvmTest :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
       - name: Name the release asset
         env:
           VERSION: ${{ needs.preflight.outputs.version }}
@@ -268,12 +268,12 @@ jobs:
       - name: Build the signed app bundle
         if: needs.preflight.outputs.play == 'true'
         env:
-          BUILD: ${{ needs.preflight.outputs.build }}
+          NAG_BUILD_NUMBER: ${{ needs.preflight.outputs.build }}
           NAG_UPLOAD_KEYSTORE: ${{ runner.temp }}/upload.jks
           NAG_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
           NAG_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
           NAG_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
-        run: ./gradlew --no-daemon -PnagAndroidVersionCode="$BUILD" :app:bundleRelease
+        run: ./gradlew --no-daemon :app:bundleRelease
       - name: Upload to the Play Console internal testing track
         if: needs.preflight.outputs.play == 'true'
         uses: r0adkll/upload-google-play@v1
