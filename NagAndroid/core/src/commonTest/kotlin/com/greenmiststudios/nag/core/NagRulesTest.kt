@@ -76,8 +76,20 @@ class NagRulesTest {
         val groups = NagState(listOf(later, archived, repeating, due.snooze(now))).groups(now, utc)
         assertEquals(listOf("1"), groups.now.map { it.id })
         assertEquals(listOf("3"), groups.later.map { it.id })
+        assertEquals(emptyList(), groups.future.map { it.id })
         assertEquals(listOf("2"), groups.done.map { it.id })
         assertEquals(listOf("4"), groups.archived.map { it.id })
         assertNull(archived.reminder(now, null, utc))
+    }
+
+    @Test
+    fun nagsStartingBeyond24HoursAreFuture() {
+        val now = at("2026-01-31T09:00:00Z")
+        val edge = Nag("1", "Edge", Schedule(now + FUTURE_HORIZON))
+        val beyond = Nag("2", "Beyond", Schedule(now + FUTURE_HORIZON + 60_000))
+        val farther = Nag("3", "Farther", Schedule(now + 3 * FUTURE_HORIZON))
+        val groups = NagState(listOf(farther, beyond, edge)).groups(now, utc)
+        assertEquals(listOf("1"), groups.later.map { it.id })
+        assertEquals(listOf("2", "3"), groups.future.map { it.id })
     }
 }

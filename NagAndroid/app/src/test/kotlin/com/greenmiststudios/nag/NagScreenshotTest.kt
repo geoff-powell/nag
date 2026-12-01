@@ -125,6 +125,7 @@ class NagScreenshotTest {
         val populated = NagState(listOf(
             overdue,
             Nag("library", "Return library books", Schedule(now + 3 * 60 * 60_000)),
+            Nag("garden", "Plan the spring garden", Schedule(now + 3 * 24 * 60 * 60_000)),
             Nag("coffee", "Buy coffee beans", Schedule(now - 2 * 60 * 60_000),
                 completed = true, lastCompleted = now - 30 * 60_000),
             Nag("filter", "Replace water filter", Schedule(now), archived = true),

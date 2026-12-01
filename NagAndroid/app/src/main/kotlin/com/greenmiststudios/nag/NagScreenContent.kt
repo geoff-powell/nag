@@ -62,7 +62,7 @@ internal fun NagList(modifier: Modifier, state: NagState, selected: String?, now
             }
         }
         val sections = listOf("Now" to groups.now, "Coming up" to groups.later,
-            "Done" to groups.done, "Archived" to groups.archived)
+            "Future" to groups.future, "Done" to groups.done, "Archived" to groups.archived)
         sections.filter { it.second.isNotEmpty() }.forEach { (title, nags) ->
             item(key = title) {
                 Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp),

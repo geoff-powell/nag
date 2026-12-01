@@ -36,7 +36,7 @@
 
   | Case | Configuration and visible fixture |
   | --- | --- |
-  | `phoneList` | 412dp portrait, light, 1.0×, LTR; populated Now, Coming up, Done, Archived sections |
+  | `phoneList` | 412dp portrait, light, 1.0×, LTR; populated Now, Coming up, Future, Done, Archived sections |
   | `phoneEmpty` | same device and theme; empty message and create action |
   | `phoneDetail` | same device and theme; a selected overdue nag with completion, snooze, start and back controls |
   | `phoneDetailRtlLarge` | same phone, light, 1.5×, RTL; selected detail action row |

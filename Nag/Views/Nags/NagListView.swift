@@ -81,6 +81,11 @@ struct NagListView: View {
                     ForEach(groups.later) { row($0, now: now) }
                 }
             }
+            if !groups.future.isEmpty {
+                Section("Future") {
+                    ForEach(groups.future) { row($0, now: now) }
+                }
+            }
             if !groups.done.isEmpty {
                 Section {
                     ForEach(groups.done) { row($0, now: now) }
@@ -274,10 +279,11 @@ enum TaskEditorItem: Identifiable {
     }
 }
 
-/// Splits nags into what's due now, what's coming, and what's been done today.
+/// Splits nags into what's due now, what's coming in the next 24 hours, what's further out, and what's been done today.
 struct NagGroups {
     var now: [NagTask] = []
     var later: [NagTask] = []
+    var future: [NagTask] = []
     var done: [NagTask] = []
     var archived: [NagTask] = []
 
@@ -289,14 +295,17 @@ struct NagGroups {
                 now.append(task)
             } else if task.isFinished || task.lastCompletedAt.map({ calendar.isDate($0, inSameDayAs: date) }) == true {
                 done.append(task)
+            } else if task.isFuture(at: date) {
+                future.append(task)
             } else {
                 later.append(task)
             }
         }
         now.sort { $0.startAt < $1.startAt }
         later.sort { $0.startAt < $1.startAt }
+        future.sort { $0.startAt < $1.startAt }
         done.sort { ($0.lastCompletedAt ?? .distantPast) > ($1.lastCompletedAt ?? .distantPast) }
-        signature = [now, later, done, archived].map { section in
+        signature = [now, later, future, done, archived].map { section in
             section.map { "\($0.id)|\($0.isSnoozed(at: date))|\($0.isFinished)" }
         }
     }

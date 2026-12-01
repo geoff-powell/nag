@@ -175,6 +175,14 @@ extension NagTask {
         !isArchived && !isFinished && startAt <= now
     }
 
+    /// How far ahead a nag can start and still count as coming up. Anything later is in the future.
+    public static let futureHorizon: TimeInterval = 24 * 60 * 60
+
+    /// The current occurrence starts more than `futureHorizon` from now.
+    public func isFuture(at now: Date) -> Bool {
+        !isArchived && !isFinished && startAt.timeIntervalSince(now) > Self.futureHorizon
+    }
+
     /// Nag notifications should be going off right now.
     public func isNagging(at now: Date) -> Bool {
         guard let nagStart else { return false }

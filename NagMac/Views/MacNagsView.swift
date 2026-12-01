@@ -13,6 +13,7 @@ struct MacNagsView: View {
             List {
                 section("Now", groups.now, now: now)
                 section("Coming up", groups.later, now: now)
+                section("Future", groups.future, now: now)
                 section("Done", groups.done, now: now)
                 section("Archived", groups.archived, now: now)
             }
@@ -29,7 +30,7 @@ struct MacNagsView: View {
                 }
             }
             // Rows slide between sections however they change: here, the menu bar, a notification or the iPhone.
-            .animation(.snappy(duration: 0.32), value: [groups.now, groups.later, groups.done, groups.archived].map { section in
+            .animation(.snappy(duration: 0.32), value: [groups.now, groups.later, groups.future, groups.done, groups.archived].map { section in
                 section.map { "\($0.id)|\($0.isSnoozed(at: now))|\($0.isStarted(at: now))|\($0.isFinished)" }
             })
         }

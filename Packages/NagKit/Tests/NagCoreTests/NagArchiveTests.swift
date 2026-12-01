@@ -50,3 +50,21 @@ import Testing
         #expect(!TaskMerge.merge(merged, restored).isArchived)
     }
 }
+
+@Suite struct NagFutureTests {
+    @Test func nagStartingMoreThan24HoursAwayIsFuture() {
+        let now = Fixture.date(28, 9)
+        let soon = NagTask(title: "Soon", startAt: now.addingTimeInterval(NagTask.futureHorizon), now: now)
+        let later = NagTask(title: "Later", startAt: now.addingTimeInterval(NagTask.futureHorizon + 60), now: now)
+        let due = NagTask(title: "Due", startAt: now, now: now)
+        let farOff = NagTask(title: "Archived", startAt: now.addingTimeInterval(NagTask.futureHorizon + 60), now: now)
+        var state = NagState(tasks: [farOff])
+        state.setTaskArchived(farOff.id, archived: true, at: now)
+        let archived = state.tasks[0]
+
+        #expect(!soon.isFuture(at: now))
+        #expect(later.isFuture(at: now))
+        #expect(!due.isFuture(at: now))
+        #expect(!archived.isFuture(at: now))
+    }
+}

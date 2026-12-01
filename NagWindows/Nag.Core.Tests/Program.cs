@@ -23,6 +23,15 @@ Check("weekly preserves weekday after a long absence", () =>
 {
     var n = new Reminder { Due = friday, Repeat = Repeat.Weekly }; n.Complete(friday.AddDays(16)); Equal(friday.AddDays(21), n.Due);
 });
+Check("reminders due beyond 24 hours are future", () =>
+{
+    var now = new DateTimeOffset(friday);
+    Equal(false, new Reminder { Due = friday.AddHours(24) }.Future(now));
+    Equal(true, new Reminder { Due = friday.AddHours(24).AddMinutes(1) }.Future(now));
+    Equal(false, new Reminder { Due = friday }.Future(now));
+    Equal(false, new Reminder { Due = friday.AddDays(3), Archived = true }.Future(now));
+    Equal("Future", new Reminder { Due = friday.AddDays(3) }.Status(now)); Equal("Upcoming", new Reminder { Due = friday.AddHours(3) }.Status(now));
+});
 Check("snooze is outstanding, silent, and limited", () =>
 {
     var n = new Reminder { Due = friday, MaxSnoozes = 1 }; n.Snooze(friday);

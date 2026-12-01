@@ -46,7 +46,7 @@ If verification fails, open `app/build/reports/tests/testDebugUnitTest/index.htm
 
 ## UX parity
 
-The Android list follows the Now, Coming up, Done, and Archived sections used on iOS and macOS. A snoozed or started nag stays in Now. Completing a repeat advances its schedule. The completed occurrence stays in Done for the local day unless the next occurrence is already due.
+The Android list follows the Now, Coming up, Future, Done, and Archived sections used on iOS and macOS. Future holds nags that start more than 24 hours from now. A snoozed or started nag stays in Now. Completing a repeat advances its schedule. The completed occurrence stays in Done for the local day unless the next occurrence is already due.
 
 Android uses checkboxes for completion and reopening, a snackbar for in-app Undo, and a More menu for archive, restore, duplicate, and delete. The editor uses Material 3 date and time pickers, and the in-app Snooze menu offers 5 minutes, 15 minutes, and 1 hour. The notification Snooze action uses the nag's configured duration.
 
