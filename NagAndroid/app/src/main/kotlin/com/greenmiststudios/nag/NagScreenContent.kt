@@ -1,4 +1,4 @@
-package dev.nag.android
+package com.greenmiststudios.nag
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -11,9 +11,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
-import dev.nag.core.Nag
-import dev.nag.core.NagState
-import dev.nag.core.Repeat
+import com.greenmiststudios.nag.core.Nag
+import com.greenmiststudios.nag.core.NagState
+import com.greenmiststudios.nag.core.Repeat
 import kotlinx.datetime.TimeZone
 
 internal enum class NagPage { Nags, Settings, Locks }

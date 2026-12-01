@@ -1,4 +1,4 @@
-package dev.nag.android
+package com.greenmiststudios.nag
 
 import android.Manifest
 import android.app.AlarmManager
@@ -25,7 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
-import dev.nag.core.*
+import com.greenmiststudios.nag.core.*
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch

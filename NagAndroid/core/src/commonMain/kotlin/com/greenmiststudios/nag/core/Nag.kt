@@ -1,4 +1,4 @@
-package dev.nag.core
+package com.greenmiststudios.nag.core
 
 import kotlinx.datetime.*
 import kotlinx.serialization.Serializable

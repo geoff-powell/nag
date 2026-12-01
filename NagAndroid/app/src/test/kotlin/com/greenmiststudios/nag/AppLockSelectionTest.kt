@@ -1,4 +1,4 @@
-package dev.nag.android
+package com.greenmiststudios.nag
 
 import org.junit.Assert.assertEquals
 import org.junit.Test

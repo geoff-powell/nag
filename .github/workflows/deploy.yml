@@ -1,7 +1,7 @@
 name: Deploy
 
 # Uploads the iPhone app to TestFlight, notarizes the Mac app, and uploads the Android app to the
-# Play Console alpha track, then publishes one GitHub release for the deploy with the Mac zip and
+# Play Console internal testing track, then publishes one GitHub release for the deploy with the Mac zip and
 # Android debug APK attached. Runs after main Tests passes, from
 # Actions > Deploy > Run workflow, or when you push a tag like v1.0.
 # Required secrets are listed in the README under "Deploying from GitHub Actions".
@@ -224,7 +224,7 @@ jobs:
           rm -f "$RUNNER_TEMP"/AuthKey_*.p8
 
   android:
-    name: Android debug APK and Play alpha
+    name: Android debug APK and Play internal testing
     needs: preflight
     if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'android'
     runs-on: ubuntu-24.04
@@ -246,8 +246,8 @@ jobs:
             NagAndroid/gradle/wrapper/gradle-wrapper.properties
       - name: Test and build the APK
         env:
-          BUILD: ${{ needs.preflight.outputs.build }}
-        run: ./gradlew --no-daemon --continue -PnagAndroidVersionCode="$BUILD" :core:jvmTest :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+          NAG_BUILD_NUMBER: ${{ needs.preflight.outputs.build }}
+        run: ./gradlew --no-daemon --continue :core:jvmTest :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
       - name: Name the release asset
         env:
           VERSION: ${{ needs.preflight.outputs.version }}
@@ -268,21 +268,22 @@ jobs:
       - name: Build the signed app bundle
         if: needs.preflight.outputs.play == 'true'
         env:
-          BUILD: ${{ needs.preflight.outputs.build }}
+          NAG_BUILD_NUMBER: ${{ needs.preflight.outputs.build }}
           NAG_UPLOAD_KEYSTORE: ${{ runner.temp }}/upload.jks
           NAG_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
           NAG_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
           NAG_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
-        run: ./gradlew --no-daemon -PnagAndroidVersionCode="$BUILD" :app:bundleRelease
-      - name: Upload to the Play Console alpha track
+        run: ./gradlew --no-daemon :app:bundleRelease
+      - name: Upload to the Play Console internal testing track
         if: needs.preflight.outputs.play == 'true'
         uses: r0adkll/upload-google-play@v1
         with:
           serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           packageName: com.greenmiststudios.nag
           releaseFiles: NagAndroid/app/build/outputs/bundle/release/app-release.aab
-          track: alpha
-          status: completed
+          track: internal
+          # Play only accepts draft releases until the app's first release is rolled out in Play Console.
+          status: ${{ vars.PLAY_RELEASE_STATUS || 'completed' }}
       - name: Clean up signing
         if: always()
         run: rm -f "$RUNNER_TEMP/upload.jks"
@@ -334,7 +335,7 @@ jobs:
             if [[ "$ANDROID" == success ]]; then
               echo "- **Android:** download the debug APK below to sideload. Updates may require uninstalling a previous build if the signing key differs."
               if [[ "$PLAY" == true ]]; then
-                echo "  Build $BUILD is also on the Play Console alpha track."
+                echo "  Build $BUILD is also on the Play Console internal testing track."
               fi
             fi
             echo

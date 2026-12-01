@@ -9,12 +9,12 @@ Use JDK 21 and the Android SDK with platform 36. Set `ANDROID_HOME` or configure
 ```sh
 ./gradlew :core:jvmTest :app:lintDebug :app:assembleDebug
 ./gradlew :app:installDebug
-adb shell am start -n com.greenmiststudios.nag/dev.nag.android.MainActivity
+adb shell am start -n com.greenmiststudios.nag/.MainActivity
 ```
 
 On Windows, use `gradlew.bat`. The app supports Android 8.0 (API 26) and later.
 
-Android’s version name comes from `MARKETING_VERSION` in [Config/Base.xcconfig](../Config/Base.xcconfig), the same source as iOS and macOS. For Android uploads, pass an increasing Android build number with `-PnagAndroidVersionCode=123`. Local builds default to 1.
+Android’s version name comes from `MARKETING_VERSION` in [Config/Base.xcconfig](../Config/Base.xcconfig), the same source as iOS and macOS. The version code is the same build number the Apple apps use: `NAG_BUILD_NUMBER` when set, which Deploy sets for every platform, otherwise `CURRENT_PROJECT_VERSION` from the same file. For a manual upload, set `NAG_BUILD_NUMBER` higher than the last Deploy build.
 
 Open **Settings** to give Nag notification access. On Android 12 and later, allow exact alarms there if you want precise timing. Android may delay reminders when exact alarms are unavailable, and its idle-mode limits still apply. Quiet hours defer delivery until the local end time. Android restores reminder scheduling after reboot and package updates.
 
@@ -70,4 +70,4 @@ On personal phones, **Locks** opens Android Settings and explains how to pause a
 
 For managed devices and profiles where Nag is already provisioned as owner, **Managed app lock** suspends the selected apps for the current Android user. Choose **Turn off lock** to restore them. Android exempts some system apps, and a work-profile lock covers only apps in that profile. An active lock keeps its restoration list across restarts. This is a manual lock. Apple’s automatic schedules and nag-based unlock requirements remain platform gaps. [Android package suspension API](https://developer.android.com/reference/android/app/admin/DevicePolicyManager#setPackagesSuspended(android.content.ComponentName,%20java.lang.String%5B%5D,%20boolean))
 
-To test device-owner mode, install the APK on a disposable emulator with no accounts or other users, then run `adb shell dpm set-device-owner com.greenmiststudios.nag/dev.nag.android.NagDeviceAdmin`. In Nag, select a nonessential app under **Locks**, turn on the lock, and confirm that Android blocks the app launch. Turn off the lock and confirm it opens again.
+To test device-owner mode, install the APK on a disposable emulator with no accounts or other users, then run `adb shell dpm set-device-owner com.greenmiststudios.nag/.NagDeviceAdmin`. In Nag, select a nonessential app under **Locks**, turn on the lock, and confirm that Android blocks the app launch. Turn off the lock and confirm it opens again.
