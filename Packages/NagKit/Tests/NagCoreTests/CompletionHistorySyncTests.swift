@@ -96,12 +96,59 @@ import Testing
 
     @Test func undosAreForgottenOnceTooOldToSync() {
         var history = CompletionHistory()
-        history.removeCompletion(nagID: meds, completedAt: Fixture.date(5, 8, month: 8))
+        history.removeCompletion(nagID: meds, completedAt: Fixture.date(5, 8, month: 1))
         history.removeCompletion(nagID: walk, completedAt: Fixture.date(27, 8))
 
         history.prune(now: now, calendar: calendar)
 
         #expect(history.undone == [CompletionKey(nagID: walk, completedAt: Fixture.date(27, 8))])
+    }
+
+    @Test func undosOutliveTheDetailWindow() {
+        var history = CompletionHistory()
+        history.removeCompletion(nagID: meds, completedAt: Fixture.date(5, 8, month: 8))
+        history.prune(now: now, calendar: calendar)
+        #expect(history.undone.count == 1)
+    }
+
+    @Test func aStaleRollupCantReviveAnUndoneCompletion() {
+        let done = Fixture.date(5, 8, month: 8)
+        let shared = record(meds, done: done)
+        var phone = CompletionHistory(records: [shared])
+        var mac = CompletionHistory(records: [shared])
+        phone.removeCompletion(nagID: meds, completedAt: done)
+
+        mac.merge(phone, now: now, calendar: calendar)
+        #expect(mac.rollups.isEmpty)
+        #expect(mac.records.isEmpty)
+
+        phone.merge(mac, now: now, calendar: calendar)
+        #expect(phone.rollups.isEmpty)
+    }
+
+    @Test func stalePeerRecordsArriveAsRollups() {
+        var phone = CompletionHistory()
+        let stale = CompletionHistory(records: [record(meds, done: Fixture.date(4, 8, month: 8)), record(meds, done: Fixture.date(5, 8, month: 8))])
+
+        phone.merge(stale, now: now, calendar: calendar)
+
+        #expect(phone.records.isEmpty)
+        #expect(phone.rollups.map(\.count) == [2])
+    }
+
+    @Test func recordsRolledUpByTheCapAreNotCountedAgain() {
+        let start = Fixture.date(23, 0, month: 8)
+        let all = (0..<(CompletionHistory.maxRecords + 20)).map { record(UUID(), done: start.addingTimeInterval(Double($0) * 60)) }
+        var phone = CompletionHistory(records: all)
+        let mac = CompletionHistory(records: all)
+
+        phone.merge(mac, now: now, calendar: calendar)
+        let once = phone
+        #expect(once.records.count == CompletionHistory.maxRecords)
+        for _ in 0..<3 { phone.merge(mac, now: now, calendar: calendar) }
+
+        #expect(phone.records.count == once.records.count)
+        #expect(phone.rollups.map(\.count) == once.rollups.map(\.count))
     }
 
     // MARK: - Rollups

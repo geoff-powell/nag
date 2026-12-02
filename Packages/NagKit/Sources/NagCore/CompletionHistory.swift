@@ -103,6 +103,11 @@ public struct CompletionHistory: Codable, Hashable, Sendable {
     public static let maxRecords = 1_500
     /// Most weekly rollups kept. The oldest beyond this are dropped.
     public static let maxRollups = 1_000
+    /// Weeks an undo is remembered, counting the current week. Longer than `detailWeeks` so a device
+    /// that was offline for a while can't bring an undone completion back through a rollup.
+    public static let undoRetentionWeeks = detailWeeks + 16
+    /// Most undos remembered. The oldest beyond this are forgotten.
+    public static let maxUndone = 1_000
 
     /// Oldest first.
     public var records: [CompletionRecord]
@@ -158,6 +163,12 @@ public struct CompletionHistory: Codable, Hashable, Sendable {
         }
     }
 
+    /// Start of the oldest week whose undos are remembered.
+    public static func undoCutoff(now: Date, calendar: Calendar) -> Date {
+        let thisWeek = calendar.dateInterval(of: .weekOfYear, for: now)?.start ?? now
+        return calendar.date(byAdding: .weekOfYear, value: -(undoRetentionWeeks - 1), to: thisWeek) ?? thisWeek
+    }
+
     /// Start of the oldest week whose completions are kept individually.
     public static func detailCutoff(now: Date, calendar: Calendar) -> Date {
         let thisWeek = calendar.dateInterval(of: .weekOfYear, for: now)?.start ?? now
@@ -165,10 +176,15 @@ public struct CompletionHistory: Codable, Hashable, Sendable {
     }
 
     /// Rolls up records from before the last `detailWeeks` weeks, and anything past `maxRecords`, into
-    /// weekly totals per nag. Then drops the oldest rollups past `maxRollups`, and undos too old to sync.
+    /// weekly totals per nag. Then drops the oldest rollups past `maxRollups`, and undos older than
+    /// `undoRetentionWeeks` or past `maxUndone`.
     public mutating func prune(now: Date, calendar: Calendar) {
         let cutoff = Self.detailCutoff(now: now, calendar: calendar)
-        undone.removeAll { $0.completedAt < cutoff }
+        let undoCutoff = Self.undoCutoff(now: now, calendar: calendar)
+        undone.removeAll { $0.completedAt < undoCutoff }
+        if undone.count > Self.maxUndone {
+            undone = Array(undone.sorted { $0.completedAt < $1.completedAt }.suffix(Self.maxUndone))
+        }
         var keep = records.drop { $0.completedAt < cutoff }
         var old = Array(records.prefix(records.count - keep.count))
         if keep.count > Self.maxRecords {
@@ -202,18 +218,28 @@ public struct CompletionHistory: Codable, Hashable, Sendable {
 
     /// Merges in another device's history. Running it again with the same history changes nothing.
     ///
-    /// Nothing is counted twice. Undos on either device win. Individual records only come across while
-    /// they're recent enough to be kept individually here, and a weekly rollup only once this device
-    /// has rolled up that week itself. Both devices usually saw the same completions (nags sync too),
-    /// so where both rolled up a week for a nag, the larger total wins rather than the sum. Rollups
-    /// are matched by the week they fall in here, so devices in different time zones still line up.
+    /// Nothing is counted twice. Undos on either device win, and are remembered for
+    /// `undoRetentionWeeks`. Remaining limit: a completion undone on one device can still be counted
+    /// if the other device rolled it up before seeing the undo and the undo is later forgotten.
+    /// The other device's records older than the detail window arrive as rollups. Records come across
+    /// only while they're recent enough to be kept individually here, and once this device is at
+    /// `maxRecords`, only if newer than its oldest record (older ones were rolled up already). Both
+    /// devices usually saw the same completions (nags sync too), so where both rolled up a week for a
+    /// nag, the larger total wins rather than the sum. Rollups are matched by the week they fall in
+    /// here, so devices in different time zones still line up.
     public mutating func merge(_ other: CompletionHistory, now: Date, calendar: Calendar) {
-        prune(now: now, calendar: calendar)
-        let cutoff = Self.detailCutoff(now: now, calendar: calendar)
-        for key in other.undone where key.completedAt >= cutoff {
+        let allUndone = Set(undone).union(other.undone)
+        var other = other
+        other.records.removeAll { allUndone.contains(CompletionKey(nagID: $0.nagID, completedAt: $0.completedAt)) }
+        other.prune(now: now, calendar: calendar)
+        for key in allUndone where !undone.contains(key) {
             removeCompletion(nagID: key.nagID, completedAt: key.completedAt)
         }
+        prune(now: now, calendar: calendar)
+        let cutoff = Self.detailCutoff(now: now, calendar: calendar)
+        let capFloor: Date? = records.count >= Self.maxRecords ? records.first?.completedAt : nil
         for record in other.records where record.completedAt >= cutoff {
+            if let capFloor, record.completedAt < capFloor { continue }
             self.record(record)
         }
         for var rollup in other.rollups where rollup.midweek < cutoff {
