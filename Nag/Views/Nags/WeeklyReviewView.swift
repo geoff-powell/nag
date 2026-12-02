@@ -82,6 +82,7 @@ struct WeeklyReviewView: View {
         .onAppear { history = model.loadHistory() }
         // A nag done in a widget, on another device or from a notification while this is open.
         .onChange(of: model.state) { history = model.loadHistory() }
+        .onChange(of: model.historyRevision) { history = model.loadHistory() }
         .sheet(item: $editing) { task in
             TaskEditorView(task: task)
         }

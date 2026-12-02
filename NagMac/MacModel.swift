@@ -36,6 +36,8 @@ final class MacModel {
     var unlockRequest: PresentedID?
     /// A nag from a link, shown in the editor.
     var incoming: IncomingDraft?
+    /// Changes when completion history from another device arrives, so an open weekly review reloads.
+    private(set) var historyRevision = 0
 
     var calendar: Calendar { .current }
 
@@ -46,6 +48,7 @@ final class MacModel {
     @ObservationIgnored private var changeObservation: SharedStore.ChangeObservation?
     @ObservationIgnored private var cloudSync: CloudTaskSync?
     @ObservationIgnored private var quietHoursSync: QuietHoursSync?
+    @ObservationIgnored private var historySync: CloudHistorySync?
     @ObservationIgnored private var heartbeatSync: DeviceHeartbeatSync?
     @ObservationIgnored private let presence = MacPresence()
     @ObservationIgnored private var tickTask: Task<Void, Never>?
@@ -85,6 +88,11 @@ final class MacModel {
         }
         quietHoursSync = quietHours
         quietHours.start()
+        let history = CloudHistorySync(store: store) { [weak self] in
+            Task { @MainActor in self?.historyRevision += 1 }
+        }
+        historySync = history
+        history.start()
         // The Mac only publishes. Its own nagging never depends on the iPhone's heartbeat.
         let heartbeat = DeviceHeartbeatSync(platform: .mac, store: store) {}
         heartbeatSync = heartbeat
@@ -149,7 +157,9 @@ final class MacModel {
 
     /// The store changed. Nag's own changes are already in `state`; anything else came from outside, such
     /// as the `--mcp` server or the HTTP MCP server, so it gets the same follow-up as a change made here.
+    /// Any write can log a completion, wherever it came from, so the history is published first.
     private func storeChanged() {
+        historySync?.reconcile()
         let latest = store.load()
         guard latest != state else { return }
         let nagsChanged = latest.tasks != state.tasks
@@ -358,7 +368,8 @@ final class MacModel {
         await waitForNotificationSync()
     }
 
-    /// What got done on this device, for the weekly review. Read on demand: it isn't part of `state`.
+    /// What got done, on this Mac and others through iCloud, for the weekly review. Read on demand: it
+    /// isn't part of `state`.
     func loadHistory() -> CompletionHistory {
         store.loadHistory()
     }

@@ -17,11 +17,15 @@ final class AppModel {
     /// The latest reward for finishing something in the app. RootView plays its haptic.
     private(set) var celebration: Celebration?
 
+    /// Changes when completion history from another device arrives, so an open weekly review reloads.
+    private(set) var historyRevision = 0
+
     var calendar: Calendar { .current }
 
     @ObservationIgnored private var changeObservation: SharedStore.ChangeObservation?
     @ObservationIgnored private var cloudSync: CloudTaskSync?
     @ObservationIgnored private var quietHoursSync: QuietHoursSync?
+    @ObservationIgnored private var historySync: CloudHistorySync?
     @ObservationIgnored private var heartbeatSync: DeviceHeartbeatSync?
     @ObservationIgnored private var syncTask: Task<Void, Never>?
     /// UI tests: no iCloud, and no shields, DeviceActivity schedules or notifications. On a real
@@ -38,11 +42,13 @@ final class AppModel {
     }
 
     func start() {
-        // Extensions write to the store too (a schedule locking, a timed unlock expiring).
+        // Extensions write to the store too (a schedule locking, a timed unlock expiring). Any write
+        // can log a completion, so the history is published after it as well.
         changeObservation = store.observeChanges { [weak self] in
             Task { @MainActor in
                 self?.reload()
                 self?.cloudSync?.reconcile()
+                self?.historySync?.reconcile()
             }
         }
         guard !isolated else { return }
@@ -62,6 +68,11 @@ final class AppModel {
         }
         quietHoursSync = quietHours
         quietHours.start()
+        let history = CloudHistorySync(store: store) { [weak self] in
+            Task { @MainActor in self?.historyRevision += 1 }
+        }
+        historySync = history
+        history.start()
         // A Mac starting or stopping use re-plans, so the iPhone eases off or picks the nag back up.
         let heartbeat = DeviceHeartbeatSync(platform: .iPhone, store: store) { [weak self] in
             Task { @MainActor in
@@ -79,6 +90,7 @@ final class AppModel {
         cloudSync?.reconcile()
         quietHoursSync?.reconcile()
         heartbeatSync?.reconcile()
+        historySync?.reconcile()
         sync()
         Task { await refreshPermissions() }
     }
@@ -217,7 +229,8 @@ final class AppModel {
         perform { try NagActions.start(taskID: id, store: $0, now: .now, calendar: calendar) }
     }
 
-    /// What got done on this device, for the weekly review. Read on demand: it isn't part of `state`.
+    /// What got done, on this device and others through iCloud, for the weekly review. Read on demand:
+    /// it isn't part of `state`.
     func loadHistory() -> CompletionHistory {
         store.loadHistory()
     }

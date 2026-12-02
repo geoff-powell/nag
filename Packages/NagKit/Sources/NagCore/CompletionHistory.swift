@@ -76,6 +76,17 @@ public struct CompletionRollup: Codable, Hashable, Sendable {
     public var midweek: Date { weekStart.addingTimeInterval(3.5 * 86_400) }
 }
 
+/// Identifies one completion, so an undo can be remembered after its record is gone.
+public struct CompletionKey: Codable, Hashable, Sendable {
+    public var nagID: UUID
+    public var completedAt: Date
+
+    public init(nagID: UUID, completedAt: Date) {
+        self.nagID = nagID
+        self.completedAt = completedAt
+    }
+}
+
 /// A change to the history, found by comparing the nag store before and after a write.
 public enum CompletionChange: Hashable, Sendable {
     case completed(CompletionRecord)
@@ -83,7 +94,8 @@ public enum CompletionChange: Hashable, Sendable {
 }
 
 /// What got done, kept on this device in its own file so extensions that load the nags don't pay for
-/// it. Recent completions are kept individually; older ones are rolled up into weekly totals per nag.
+/// it, and synced with other devices through iCloud. Recent completions are kept individually; older
+/// ones are rolled up into weekly totals per nag.
 public struct CompletionHistory: Codable, Hashable, Sendable {
     /// Weeks of individual records kept, counting the current week. Older records are rolled up.
     public static let detailWeeks = 10
@@ -96,35 +108,45 @@ public struct CompletionHistory: Codable, Hashable, Sendable {
     public var records: [CompletionRecord]
     /// Oldest week first.
     public var rollups: [CompletionRollup]
+    /// Completions that were undone, kept while they're recent enough to sync so another device's copy
+    /// can't bring them back.
+    public var undone: [CompletionKey]
 
-    public init(records: [CompletionRecord] = [], rollups: [CompletionRollup] = []) {
+    public init(records: [CompletionRecord] = [], rollups: [CompletionRollup] = [], undone: [CompletionKey] = []) {
         self.records = records
         self.rollups = rollups
+        self.undone = undone
     }
 
     private enum CodingKeys: String, CodingKey {
-        case records, rollups
+        case records, rollups, undone
     }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         records = try c.decodeIfPresent([CompletionRecord].self, forKey: .records) ?? []
         rollups = try c.decodeIfPresent([CompletionRollup].self, forKey: .rollups) ?? []
+        undone = try c.decodeIfPresent([CompletionKey].self, forKey: .undone) ?? []
     }
 
     public var isEmpty: Bool { records.isEmpty && rollups.isEmpty }
 
     /// Adds a completion. The same completion seen twice, say once here and again through iCloud, is
-    /// only kept once.
+    /// only kept once, and one that was undone isn't added back.
     public mutating func record(_ record: CompletionRecord) {
-        guard !records.contains(where: { $0.nagID == record.nagID && $0.completedAt == record.completedAt }) else { return }
+        let key = CompletionKey(nagID: record.nagID, completedAt: record.completedAt)
+        guard !undone.contains(key),
+              !records.contains(where: { $0.nagID == record.nagID && $0.completedAt == record.completedAt })
+        else { return }
         let index = records.lastIndex { $0.completedAt <= record.completedAt }.map { $0 + 1 } ?? 0
         records.insert(record, at: index)
     }
 
-    /// Forgets a completion that was undone.
+    /// Forgets a completion that was undone, and remembers that it was.
     public mutating func removeCompletion(nagID: UUID, completedAt: Date) {
         records.removeAll { $0.nagID == nagID && $0.completedAt == completedAt }
+        let key = CompletionKey(nagID: nagID, completedAt: completedAt)
+        if !undone.contains(key) { undone.append(key) }
     }
 
     public mutating func apply(_ changes: [CompletionChange]) {
@@ -136,11 +158,17 @@ public struct CompletionHistory: Codable, Hashable, Sendable {
         }
     }
 
-    /// Rolls up records from before the last `detailWeeks` weeks, and anything past `maxRecords`, into
-    /// weekly totals per nag. Then drops the oldest rollups past `maxRollups`.
-    public mutating func prune(now: Date, calendar: Calendar) {
+    /// Start of the oldest week whose completions are kept individually.
+    public static func detailCutoff(now: Date, calendar: Calendar) -> Date {
         let thisWeek = calendar.dateInterval(of: .weekOfYear, for: now)?.start ?? now
-        let cutoff = calendar.date(byAdding: .weekOfYear, value: -(Self.detailWeeks - 1), to: thisWeek) ?? thisWeek
+        return calendar.date(byAdding: .weekOfYear, value: -(detailWeeks - 1), to: thisWeek) ?? thisWeek
+    }
+
+    /// Rolls up records from before the last `detailWeeks` weeks, and anything past `maxRecords`, into
+    /// weekly totals per nag. Then drops the oldest rollups past `maxRollups`, and undos too old to sync.
+    public mutating func prune(now: Date, calendar: Calendar) {
+        let cutoff = Self.detailCutoff(now: now, calendar: calendar)
+        undone.removeAll { $0.completedAt < cutoff }
         var keep = records.drop { $0.completedAt < cutoff }
         var old = Array(records.prefix(records.count - keep.count))
         if keep.count > Self.maxRecords {
@@ -170,6 +198,38 @@ public struct CompletionHistory: Codable, Hashable, Sendable {
         if rollups.count > Self.maxRollups {
             rollups.removeFirst(rollups.count - Self.maxRollups)
         }
+    }
+
+    /// Merges in another device's history. Running it again with the same history changes nothing.
+    ///
+    /// Nothing is counted twice. Undos on either device win. Individual records only come across while
+    /// they're recent enough to be kept individually here, and a weekly rollup only once this device
+    /// has rolled up that week itself. Both devices usually saw the same completions (nags sync too),
+    /// so where both rolled up a week for a nag, the larger total wins rather than the sum. Rollups
+    /// are matched by the week they fall in here, so devices in different time zones still line up.
+    public mutating func merge(_ other: CompletionHistory, now: Date, calendar: Calendar) {
+        prune(now: now, calendar: calendar)
+        let cutoff = Self.detailCutoff(now: now, calendar: calendar)
+        for key in other.undone where key.completedAt >= cutoff {
+            removeCompletion(nagID: key.nagID, completedAt: key.completedAt)
+        }
+        for record in other.records where record.completedAt >= cutoff {
+            self.record(record)
+        }
+        for var rollup in other.rollups where rollup.midweek < cutoff {
+            rollup.weekStart = calendar.dateInterval(of: .weekOfYear, for: rollup.midweek)?.start ?? rollup.weekStart
+            if let index = rollups.firstIndex(where: { $0.nagID == rollup.nagID && Self.sameWeek($0, rollup, calendar: calendar) }) {
+                if rollup.count > rollups[index].count { rollups[index] = rollup }
+            } else {
+                rollups.append(rollup)
+            }
+        }
+        rollups.sort { ($0.weekStart, $0.nagID.uuidString) < ($1.weekStart, $1.nagID.uuidString) }
+        prune(now: now, calendar: calendar)
+    }
+
+    private static func sameWeek(_ a: CompletionRollup, _ b: CompletionRollup, calendar: Calendar) -> Bool {
+        calendar.dateInterval(of: .weekOfYear, for: a.midweek)?.start == calendar.dateInterval(of: .weekOfYear, for: b.midweek)?.start
     }
 
     /// The completions made and undone between two versions of the nag store.
@@ -207,5 +267,38 @@ public struct CompletionHistory: Codable, Hashable, Sendable {
             )))
         }
         return changes
+    }
+}
+
+extension CompletionHistory {
+    /// Most bytes one device's history takes in iCloud key-value storage, which holds 1 MB in all,
+    /// shared with the nags and any other devices' histories.
+    public static let maxSyncBytes = 150_000
+
+    /// This history as one device publishes it: compressed JSON, with the oldest rollups and then the
+    /// oldest records left out if it would take more than `maxBytes`.
+    public func syncPayload(maxBytes: Int = maxSyncBytes) -> Data? {
+        var history = self
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        while true {
+            guard let json = try? encoder.encode(history),
+                  let data = try? (json as NSData).compressed(using: .lzfse) as Data
+            else { return nil }
+            if data.count <= maxBytes || history.isEmpty { return data }
+            if !history.rollups.isEmpty {
+                history.rollups.removeFirst(max(1, history.rollups.count / 4))
+            } else {
+                history.records.removeFirst(max(1, history.records.count / 4))
+            }
+        }
+    }
+
+    /// `nil` when the payload can't be read, such as one from a newer version.
+    public init?(syncPayload data: Data) {
+        guard let json = try? (data as NSData).decompressed(using: .lzfse) as Data,
+              let history = try? JSONDecoder().decode(CompletionHistory.self, from: json)
+        else { return nil }
+        self = history
     }
 }
