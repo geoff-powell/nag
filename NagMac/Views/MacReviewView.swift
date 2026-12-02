@@ -65,7 +65,7 @@ struct MacReviewView: View {
             }
 
             Section {
-                Label("Completion history stays on this Mac. It isn't synced.", systemImage: "internaldrive")
+                Label("Completion history syncs with Nag on your iPhone through iCloud.", systemImage: "icloud")
                     .foregroundStyle(.secondary)
             }
         }
@@ -73,6 +73,7 @@ struct MacReviewView: View {
         .navigationTitle("Weekly review")
         .onAppear { history = model.loadHistory() }
         .onChange(of: model.state) { history = model.loadHistory() }
+        .onChange(of: model.historyRevision) { history = model.loadHistory() }
     }
 
     private func moveWeek(by weeks: Int) {
