@@ -19,6 +19,7 @@
 		AA0000000000000000000079 /* NagMCP in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000000000000000000089 /* NagMCP */; };
 		AA00000000000000000000F1 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = AA00000000000000000000F2 /* Sparkle */; };
 		EBF62371D871662A0F6A22E8 /* NagWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 92CB871E7BB35C3AF50E5EC6 /* NagWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		AB0000000000000000000006 /* SnapshotTesting in Frameworks */ = {isa = PBXBuildFile; productRef = AB0000000000000000000007 /* SnapshotTesting */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -64,6 +65,13 @@
 			remoteGlobalIDString = AA0000000000000000000044;
 			remoteInfo = NagMac;
 		};
+		AB000000000000000000000A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = AA0000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = AA0000000000000000000040;
+			remoteInfo = Nag;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -104,6 +112,7 @@
 		AA0000000000000000000038 /* NagMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NagMac.entitlements; sourceTree = "<group>"; };
 		AA0000000000000000000039 /* NagMac-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "NagMac-Info.plist"; sourceTree = "<group>"; };
 		EEF95F1D6BC323D5AE162725 /* NagWidgets-Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = "NagWidgets-Info.plist"; sourceTree = "<group>"; };
+		AB0000000000000000000001 /* NagSnapshotTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NagSnapshotTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -164,6 +173,11 @@
 			exceptions = (
 			);
 			path = CreateNag;
+			sourceTree = "<group>";
+		};
+		AB0000000000000000000002 /* NagSnapshotTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = NagSnapshotTests;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -233,6 +247,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AB0000000000000000000004 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AB0000000000000000000006 /* SnapshotTesting in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -250,6 +272,7 @@
 				AA0000000000000000000028 /* NagMacUITests */,
 				AA00000000000000000000D8 /* CreateNag */,
 				5BE1429C467D86951F1B80F4 /* NagWidgets */,
+				AB0000000000000000000002 /* NagSnapshotTests */,
 				AA0000000000000000000004 /* Config */,
 				AA0000000000000000000003 /* Products */,
 			);
@@ -266,6 +289,7 @@
 				AA0000000000000000000015 /* NagUITests.xctest */,
 				AA0000000000000000000016 /* NagMacUITests.xctest */,
 				92CB871E7BB35C3AF50E5EC6 /* NagWidgets.appex */,
+				AB0000000000000000000001 /* NagSnapshotTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -485,6 +509,30 @@
 			productReference = AA0000000000000000000016 /* NagMacUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		AB0000000000000000000008 /* NagSnapshotTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AB000000000000000000000B /* Build configuration list for PBXNativeTarget "NagSnapshotTests" */;
+			buildPhases = (
+				AB0000000000000000000003 /* Sources */,
+				AB0000000000000000000004 /* Frameworks */,
+				AB0000000000000000000005 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				AB0000000000000000000009 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				AB0000000000000000000002 /* NagSnapshotTests */,
+			);
+			name = NagSnapshotTests;
+			packageProductDependencies = (
+				AB0000000000000000000007 /* SnapshotTesting */,
+			);
+			productName = NagSnapshotTests;
+			productReference = AB0000000000000000000001 /* NagSnapshotTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -521,6 +569,10 @@
 						CreatedOnToolsVersion = 27.1;
 						TestTargetID = AA0000000000000000000044;
 					};
+					AB0000000000000000000008 = {
+						CreatedOnToolsVersion = 27.1;
+						TestTargetID = AA0000000000000000000040;
+					};
 				};
 			};
 			buildConfigurationList = AA00000000000000000000C0 /* Build configuration list for PBXProject "Nag" */;
@@ -535,6 +587,7 @@
 			packageReferences = (
 				AA0000000000000000000090 /* XCLocalSwiftPackageReference "Packages/NagKit" */,
 				AA00000000000000000000F0 /* XCRemoteSwiftPackageReference "Sparkle" */,
+				AB0000000000000000000040 /* XCRemoteSwiftPackageReference "swift-snapshot-testing" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = AA0000000000000000000003 /* Products */;
@@ -549,6 +602,7 @@
 				AA0000000000000000000045 /* NagUITests */,
 				16239FD69BC4C5338A95F10E /* NagWidgets */,
 				AA0000000000000000000046 /* NagMacUITests */,
+				AB0000000000000000000008 /* NagSnapshotTests */,
 			);
 		};
 /* End PBXProject section */
@@ -604,6 +658,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		B1953131B173C1E362D3CECF /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AB0000000000000000000005 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -669,6 +730,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AB0000000000000000000003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -702,6 +770,11 @@
 			isa = PBXTargetDependency;
 			target = AA0000000000000000000044 /* NagMac */;
 			targetProxy = AA00000000000000000000B4 /* PBXContainerItemProxy */;
+		};
+		AB0000000000000000000009 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = AA0000000000000000000040 /* Nag */;
+			targetProxy = AB000000000000000000000A /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -1107,6 +1180,42 @@
 			};
 			name = Debug;
 		};
+		AB000000000000000000000C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				EXCLUDED_SOURCE_FILE_NAMES = "*.png";
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(NAG_BUNDLE_ID).snapshottests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Nag.app/Nag";
+			};
+			name = Debug;
+		};
+		AB000000000000000000000D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				EXCLUDED_SOURCE_FILE_NAMES = "*.png";
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(NAG_BUNDLE_ID).snapshottests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Nag.app/Nag";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -1191,6 +1300,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		AB000000000000000000000B /* Build configuration list for PBXNativeTarget "NagSnapshotTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AB000000000000000000000C /* Debug */,
+				AB000000000000000000000D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
@@ -1207,6 +1325,14 @@
 			requirement = {
 				kind = upToNextMajorVersion;
 				minimumVersion = 2.10.1;
+			};
+		};
+		AB0000000000000000000040 /* XCRemoteSwiftPackageReference "swift-snapshot-testing" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/pointfreeco/swift-snapshot-testing";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 1.19.7;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
@@ -1251,6 +1377,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = AA00000000000000000000F0 /* XCRemoteSwiftPackageReference "Sparkle" */;
 			productName = Sparkle;
+		};
+		AB0000000000000000000007 /* SnapshotTesting */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AB0000000000000000000040 /* XCRemoteSwiftPackageReference "swift-snapshot-testing" */;
+			productName = SnapshotTesting;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};
