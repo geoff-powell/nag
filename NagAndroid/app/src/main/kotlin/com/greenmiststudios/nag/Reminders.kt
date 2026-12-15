@@ -12,6 +12,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import com.greenmiststudios.nag.core.Nag
 import com.greenmiststudios.nag.core.NagState
+import com.greenmiststudios.nag.core.TaskList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -32,7 +33,7 @@ internal class NagStore(private val context: Context) {
         val previous = before.nags.associateBy { it.id }
         val retained = after.nags.map { it.id }.toSet()
         before.nags.filterNot { it.id in retained }.forEach { notifications.cancel(it.id, 1) }
-        after.nags.filter { previous[it.id]?.revision != it.revision }.forEach {
+        after.nags.filter { previous[it.id]?.revision != it.revision || after.suppressed(it) }.forEach {
             notifications.cancel(it.id, 1)
         }
         Reminders.schedule(context, after)
@@ -51,7 +52,7 @@ internal object Reminders {
             PendingIntent.FLAG_IMMUTABLE)
         val now = System.currentTimeMillis()
         val zone = TimeZone.currentSystemDefault()
-        val next = state.nags.mapNotNull { it.reminder(now, state.quiet, zone) }.minOrNull()
+        val next = state.nags.mapNotNull { state.reminder(it, now, zone) }.minOrNull()
         if (next == null || !canNotify(context)) {
             alarm.cancel(pending)
             return
@@ -76,22 +77,31 @@ internal object Reminders {
             manager.getNotificationChannel(CHANNEL).importance != NotificationManager.IMPORTANCE_NONE
     }
 
-    fun show(context: Context, nag: Nag, now: Long) {
+    fun show(context: Context, nag: Nag, now: Long, list: TaskList? = null) {
         if (!canNotify(context)) return
         val manager = context.getSystemService(NotificationManager::class.java)
         val open = PendingIntent.getActivity(context, 0,
-            Intent(Intent.ACTION_VIEW, nagUri(nag.id), context, MainActivity::class.java),
+            Intent(Intent.ACTION_VIEW, list?.let { listUri(it.id) } ?: nagUri(nag.id), context, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE)
+        val text = if (list == null) nag.notes.ifBlank { "Reminder due" }
+            else listOf(list.progress, nag.notes).filter { it.isNotBlank() }.joinToString("\n")
         val notification = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_nag)
             .setContentTitle(nag.title)
-            .setContentText(nag.notes.ifBlank { "Reminder due" })
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(open)
             .setAutoCancel(true)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-            .addAction(0, "Done", action(context, nag, "done"))
-        if (nag.canSnooze(now)) notification.addAction(0, "Snooze", action(context, nag, "snooze"))
-        if (nag.canStart(now)) notification.addAction(0, "Start", action(context, nag, "start"))
+        if (list != null) {
+            notification.addAction(0, "Open list", open)
+            list.open.firstOrNull()?.let { notification.addAction(0, "Done: ${it.title}", action(context, nag, "tick")) }
+            if (nag.canSnooze(now)) notification.addAction(0, "Snooze", action(context, nag, "snooze"))
+        } else {
+            notification.addAction(0, "Done", action(context, nag, "done"))
+            if (nag.canSnooze(now)) notification.addAction(0, "Snooze", action(context, nag, "snooze"))
+            if (nag.canStart(now)) notification.addAction(0, "Start", action(context, nag, "start"))
+        }
         manager.notify(nag.id, 1, notification.build())
     }
 
@@ -104,6 +114,9 @@ internal object Reminders {
     }
 }
 
+internal fun listUri(id: String): Uri = Uri.parse("nag://list").buildUpon()
+    .appendQueryParameter("id", id).build()
+
 internal fun nagUri(id: String): Uri = Uri.parse("nag://nag").buildUpon()
     .appendQueryParameter("id", id).build()
 
@@ -115,27 +128,31 @@ class ReminderReceiver : BroadcastReceiver() {
         if (intent.action == Reminders.FIRE) {
             if (!Reminders.canNotify(context)) return
             val delivered = mutableListOf<Nag>()
+            var lists = emptyList<TaskList>()
             store.update { state ->
+                lists = state.lists
                 state.copy(nags = state.nags.map { nag ->
-                    if (nag.reminder(now, state.quiet, zone)?.let { it <= now } == true) {
+                    if (state.reminder(nag, now, zone)?.let { it <= now } == true) {
                         nag.copy(lastAlert = now).also(delivered::add)
                     } else nag
                 })
             }
             if (delivered.isEmpty()) Reminders.schedule(context)
-            delivered.forEach { Reminders.show(context, it, now) }
+            delivered.forEach { nag -> Reminders.show(context, nag, now, lists.firstOrNull { it.id == nag.listId }) }
             return
         }
-        if (intent.action !in setOf("done", "start", "snooze")) {
+        if (intent.action !in setOf("done", "start", "snooze", "tick")) {
             Reminders.schedule(context)
             return
         }
         val data = intent.data ?: return
         val changed = store.update { state ->
-            state.copy(nags = state.nags.map { nag ->
-                if (nag.id != data.getQueryParameter("id") ||
-                    nag.revision.toString() != data.getQueryParameter("revision") ||
-                    nag.lastAlert.toString() != data.getQueryParameter("alert")) nag
+            val target = state.nags.firstOrNull { nag -> nag.id == data.getQueryParameter("id") &&
+                nag.revision.toString() == data.getQueryParameter("revision") &&
+                nag.lastAlert.toString() == data.getQueryParameter("alert") } ?: return@update state
+            if (intent.action == "tick") target.listId?.let { state.completeNext(it, now) } ?: state
+            else state.copy(nags = state.nags.map { nag ->
+                if (nag.id != target.id) nag
                 else when (intent.action) {
                     "done" -> nag.complete(now, zone)
                     "start" -> nag.start(now)

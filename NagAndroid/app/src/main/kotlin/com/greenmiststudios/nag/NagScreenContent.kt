@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
@@ -27,9 +28,10 @@ import com.greenmiststudios.nag.core.NagState
 import com.greenmiststudios.nag.core.Repeat
 import kotlinx.datetime.TimeZone
 
-// Each page is a section in the navigation bar or rail. Lists (#81) goes after Nags.
+// Each page is a section in the navigation bar or rail.
 internal enum class NagPage(val icon: ImageVector) {
     Nags(Icons.Filled.Notifications),
+    Lists(Icons.AutoMirrored.Filled.List),
     Locks(Icons.Filled.Lock),
     Settings(Icons.Filled.Settings),
 }
@@ -37,7 +39,7 @@ internal enum class NagPage(val icon: ImageVector) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun NagScaffold(page: NagPage, snackbar: SnackbarHostState, onPage: (NagPage) -> Unit,
-    onNewNag: () -> Unit,
+    onNewNag: () -> Unit, onNewList: () -> Unit = {},
     layoutType: NavigationSuiteType = NavigationSuiteScaffoldDefaults.calculateFromAdaptiveInfo(
         currentWindowAdaptiveInfo()),
     content: @Composable () -> Unit) {
@@ -52,6 +54,8 @@ internal fun NagScaffold(page: NagPage, snackbar: SnackbarHostState, onPage: (Na
         }, floatingActionButton = {
             if (page == NagPage.Nags) ExtendedFloatingActionButton(onClick = onNewNag,
                 text = { Text("New nag") }, icon = { Icon(Icons.Filled.Add, contentDescription = null) })
+            if (page == NagPage.Lists) ExtendedFloatingActionButton(onClick = onNewList,
+                text = { Text("New list") }, icon = { Icon(Icons.Filled.Add, contentDescription = null) })
         }) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) { content() }
         }
@@ -101,7 +105,8 @@ internal fun NagList(modifier: Modifier, state: NagState, selected: String?, now
                         if (nag.completed) TextDecoration.LineThrough else null) },
                         supportingContent = {
                             if (nag.notes.isNotBlank()) Text(nag.notes, maxLines = 2)
-                            Text(status(nag, now, zone))
+                            Text(status(nag, now, zone) +
+                                (state.listFor(nag)?.let { " · ☑️ ${it.done}/${it.total}" } ?: ""))
                         },
                         leadingContent = if (nag.archived) null else {
                             {

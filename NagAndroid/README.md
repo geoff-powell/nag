@@ -50,6 +50,8 @@ The Android list follows the Now, Coming up, Future, Done, and Archived sections
 
 Android uses checkboxes for completion and reopening, a snackbar for in-app Undo, and a More menu for archive, restore, duplicate, and delete. The editor uses Material 3 date and time pickers, and the in-app Snooze menu offers 5 minutes, 15 minutes, and 1 hour. The notification Snooze action uses the nag's configured duration.
 
+**Lists** holds task lists with tags, filtered by tag chips. Manage tags under **Settings**. A list can link to one nag: ticking off a task starts the nag, the notification shows progress with **Open list**, **Done: <next task>** and **Snooze**, and a list set to stop when done silences its nag once every task is done. Use the task's More menu or swipe to delete, and the More menu to move tasks. Android keeps lists on the device and doesn't sync them. Custom repeats can use a time window instead of set times. Nag links can't carry a window.
+
 ## Shared core and iOS gaps
 
 - `core/src/commonMain` owns recurrence, completion, work sessions, snooze limits, escalation and quiet hours. The app and notification receiver use those same rules. The module currently builds a JVM target for Android and its tests. Swift and .NET integration and cross-client conformance remain part of [issue #41](https://github.com/geoff-powell/nag/issues/41).
