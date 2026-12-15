@@ -5,6 +5,7 @@ struct NagListView: View {
     @Environment(AppModel.self) private var model
     @Environment(Router.self) private var router
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.fixedNow) private var fixedNow
     @State private var editor: TaskEditorItem?
     @State private var feedbackTick = 0
     @State private var undo: (taskID: UUID, deadline: Date)?
@@ -16,7 +17,7 @@ struct NagListView: View {
             TimelineView(.periodic(from: .now, by: 30)) { context in
                 // The tick's date can be up to 30s old when a change re-renders the list, so a nag that
                 // just started would read "Starts now" until the next tick.
-                list(now: max(context.date, .now))
+                list(now: fixedNow ?? max(context.date, .now))
             }
             .navigationTitle("Nags")
             .toolbar {

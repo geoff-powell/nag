@@ -106,10 +106,10 @@ struct NagRow: View {
         if model.state.isSuppressed(task) { return "List done · quiet until something's open" }
         if task.isOutstanding(at: now), !task.isInWindow(at: now, calendar: model.calendar),
            let next = task.activeWindow?.nextStart(after: now, calendar: model.calendar) {
-            return "Outside its hours · back \(next.formatted(.relative(presentation: .named)))"
+            return "Outside its hours · back \(next.relative(to: now))"
         }
         if task.isFinished, let done = task.completedAt {
-            return "Done \(done.formatted(.relative(presentation: .named)))"
+            return "Done \(done.relative(to: now))"
         }
         if task.isSnoozed(at: now), let until = task.snoozedUntil {
             return "Snoozed until \(until.formatted(date: .omitted, time: .shortened))"
@@ -124,9 +124,9 @@ struct NagRow: View {
             return (overdue < 60 ? "Due now" : "Overdue \(NagFormat.duration(overdue))") + snoozes
         }
         if !task.isFinished, task.isSatisfied(at: now, calendar: model.calendar) {
-            return "Done today · next \(task.startAt.formatted(.relative(presentation: .named)))"
+            return "Done today · next \(task.startAt.relative(to: now))"
         }
-        return "Starts \(task.startAt.formatted(.relative(presentation: .named)))"
+        return "Starts \(task.startAt.relative(to: now))"
     }
 
     private var tags: Text {
