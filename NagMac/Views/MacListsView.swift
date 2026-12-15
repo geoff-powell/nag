@@ -127,6 +127,11 @@ private struct MacListRow: View {
             }
         }
         .padding(.vertical, Space.xs)
+        // Without this, macOS folds the row's text into the progress bar's label.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(list.title)
+        .accessibilityValue("\(list.doneCount) of \(list.totalCount) done. \(reminder)")
+        .accessibilityIdentifier("list.\(list.title)")
     }
 
     private var tags: [ListTag] {
@@ -308,6 +313,7 @@ private struct MacItemTitle: View {
                 model.renameItem(item.id, inList: listID, to: title)
                 title = model.state.list(listID)?.item(item.id)?.title ?? title
             }
+            .accessibilityIdentifier("item.\(item.title)")
     }
 }
 
