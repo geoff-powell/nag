@@ -85,7 +85,9 @@ internal fun ListsContent(modifier: Modifier, state: NagState, filter: String?, 
     LazyColumn(modifier, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 90.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item(key = "filters") {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Chips keep a 48dp touch target, 8dp taller than they look on each side, so this and the
+            // list's 8dp spacing leave 16dp around the visible chips.
+            LazyRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item { FilterChip(selected = filter == null, onClick = { onFilter(null) }, label = { Text("All") }) }
                 items(state.tags, key = { it.id }) { tag ->
                     FilterChip(selected = filter == tag.id, onClick = { onFilter(tag.id) }, label = { TagLabel(tag) })
@@ -167,7 +169,7 @@ internal fun ListDetail(list: TaskList, state: NagState, now: Long, zone: TimeZo
             }
         }
         item {
-            Text("Open (${open.size})", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleSmall,
+            Text("Open", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.primary)
         }
         items(open, key = { it.id }) { task ->
@@ -212,7 +214,7 @@ internal fun ListDetail(list: TaskList, state: NagState, now: Long, zone: TimeZo
             item {
                 Row(Modifier.fillMaxWidth().clickable { showDone = !showDone }.padding(top = 12.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Text("Done (${finished.size}) · newest first", Modifier.weight(1f),
+                    Text("Done", Modifier.weight(1f),
                         style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                     Text(if (showDone) "Hide" else "Show", style = MaterialTheme.typography.labelLarge)
                 }

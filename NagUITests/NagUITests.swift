@@ -28,9 +28,9 @@ final class NagUITests: XCTestCase {
         XCTAssertTrue(list.waitForExistence(timeout: 3))
         XCTAssertTrue(list.label.contains("1 / 2"), list.label)
         list.tap()
-        XCTAssertTrue(app.staticTexts["Open (1)"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Open"].waitForExistence(timeout: 3))
         app.buttons["item.Clean gutters"].tap()
-        XCTAssertTrue(app.staticTexts["Done (2) · newest first"].waitForExistence(timeout: 3))
+        XCTAssertTrue(wait(for: app.buttons["item.Clean gutters"], labelContaining: "Mark not done"))
         pause()
     }
 
