@@ -380,6 +380,10 @@ without questions. That's the bridge to most other apps:
 - AI assistants: Siri and Apple Intelligence can run the action. On the Mac, an assistant that can run
   shell commands can use `shortcuts run "<your Create Nag shortcut>"`.
 
+On iPhone, *Add Task to List* adds a task to a task list, and *Tick Off List Task* ticks off a named task
+or the next open one. Ticking a task off counts as starting the list's nag. Siri knows your lists by
+name: "Add to my packing list in Nag", "Tick off my chores list in Nag".
+
 **`nag://add` links.** Anything that can open a URL: a link in Notes, a Calendar event's URL field, a
 Muse card, a script or an AI assistant. A link opens the editor filled in, so nothing is added until
 you tap Save.
@@ -409,7 +413,7 @@ apps build.
 
 ## AI assistants (MCP)
 
-The Mac app is also a [Model Context Protocol](https://modelcontextprotocol.io) server. It offers four
+The Mac app is also a [Model Context Protocol](https://modelcontextprotocol.io) server. It offers these
 tools:
 
 | Tool | Does |
@@ -418,8 +422,12 @@ tools:
 | `list_nags` | Lists nags by status: `open` (default), `due`, `upcoming`, `done` or `all`. |
 | `complete_nag` | Marks a nag done, by `id` or `external_id`. Nags that need a key scan can only be finished on the iPhone. |
 | `snooze_nag` | Snoozes a due nag, if it has snoozes left. |
+| `list_lists` | Lists task lists with their tags, progress, tasks and linked nag. Filter by `tag` or one `list`. |
+| `create_list` | Adds a task list with optional `tags` (created if new) and `tasks`. |
+| `add_list_tasks` | Adds tasks to a list, named by its id or title. |
+| `complete_list_task` | Ticks off a task by id or title, or the next open one. `done: false` puts a task back. |
 
-Nags made this way sync to the iPhone like any other nag.
+Nags and lists made this way sync to the iPhone like any others.
 
 **Apps on this Mac** (Claude Desktop, Claude Code, Cursor, VS Code) run Nag as a stdio server. Settings >
 AI assistants has buttons that copy the config, which looks like this:
