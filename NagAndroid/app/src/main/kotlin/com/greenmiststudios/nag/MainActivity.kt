@@ -347,7 +347,7 @@ class MainActivity : ComponentActivity() {
                         onArchive = { updateNag(current.id) { it.archive(!it.archived) } },
                         onDuplicate = {
                             save(current.copy(id = UUID.randomUUID().toString(), title = "${current.title} copy",
-                                externalId = null))
+                                externalId = null, listId = null))
                         },
                         onDelete = { deletion = current },
                         list = state.listFor(current), onOpenList = { current.listId?.let(::openList) })

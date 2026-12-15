@@ -66,7 +66,7 @@ public sealed class MainWindow : Form
         menu.Items.Add("Quit Nag", null, (_, _) => Quit());
         tray = new NotifyIcon { Icon = Icon, Text = "Nag · A little persistence", Visible = true, ContextMenuStrip = menu };
         tray.DoubleClick += (_, _) => Open();
-        tray.BalloonTipClicked += (_, _) => { if (balloonList is { } id && state.Lists.Any(l => l.Id == id)) OpenList(id); else Open(); };
+        tray.BalloonTipClicked += (_, _) => { if (balloonList is { } id && this.state.Lists.Any(l => l.Id == id)) OpenList(id); else Open(); };
         FormClosing += (_, e) =>
         {
             if (!exiting && e.CloseReason == CloseReason.UserClosing)
@@ -626,7 +626,7 @@ internal sealed class ReminderPanel : Form
     public void UpdateReminders(List<(Reminder Reminder, TaskList? List)> due)
     {
         var reminders = due.Select(d => d.Reminder).ToList();
-        string next = string.Join('|', due.Select(d => $"{d.Reminder.Id}\u001f{d.Reminder.Title}\u001f{d.Reminder.SnoozeMinutes}\u001f{d.Reminder.SnoozeCount}\u001f{d.Reminder.MaxSnoozes}\u001f{d.List?.ProgressSentence}"));
+        string next = string.Join('|', due.Select(d => $"{d.Reminder.Id}\u001f{d.Reminder.Title}\u001f{d.Reminder.SnoozeMinutes}\u001f{d.Reminder.SnoozeCount}\u001f{d.Reminder.MaxSnoozes}\u001f{d.List?.Id}\u001f{d.List?.NextOpen?.Id}\u001f{d.List?.NextOpen?.Title}\u001f{d.List?.ProgressSentence}"));
         if (signature == next) return; signature = next;
         foreach (Control c in contents.Controls.Cast<Control>().ToArray()) c.Dispose(); contents.Controls.Clear();
         contents.Controls.Add(MainWindow.Label($"{reminders.Count} waiting for you", 11, true));

@@ -285,12 +285,17 @@ final class AppModel {
 
     /// Saves a list from its editor along with its reminder: `nag` is linked to the list (created if
     /// new), or `nil` unlinks whichever nag the list had.
-    func saveList(_ list: TaskList, nag: NagTask?) {
+    func saveList(_ editedList: TaskList, nag: NagTask?) {
         let calendar = calendar
         update { state in
-            var list = list
-            list.title = list.title.trimmingCharacters(in: .whitespacesAndNewlines)
-            if state.list(list.id) != list { list.updatedAt = .now }
+            var list = state.list(editedList.id) ?? editedList
+            let title = editedList.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if list.title != title || list.stopNagWhenDone != editedList.stopNagWhenDone {
+                list.title = title
+                list.stopNagWhenDone = editedList.stopNagWhenDone
+                list.updatedAt = .now
+            }
+            list.setTags(editedList.tagIDs, now: .now)
             state.upsertList(list)
             guard var nag else {
                 state.unlinkList(list.id, at: .now)
@@ -298,7 +303,9 @@ final class AppModel {
             }
             let previous = state.task(nag.id)
             nag.listID = list.id
+            nag.moveStartOffWeekendIfWeekdays(calendar: calendar)
             nag.alignStartToSchedule(previous: previous, now: .now, calendar: calendar)
+            nag.adoptLiveState(from: previous)
             state.save(nag, now: .now)
             state.link(taskID: nag.id, toList: list.id, at: .now)
         }
