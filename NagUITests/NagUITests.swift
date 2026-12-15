@@ -19,6 +19,38 @@ final class NagUITests: XCTestCase {
         continueAfterFailure = false
     }
 
+    // MARK: - Lists
+
+    func testTickingOffAListTask() {
+        launch()
+        app.tabBars.buttons["Lists"].tap()
+        let list = app.buttons["list.Weekend chores"]
+        XCTAssertTrue(list.waitForExistence(timeout: 3))
+        XCTAssertTrue(list.label.contains("1 / 2"), list.label)
+        list.tap()
+        XCTAssertTrue(app.staticTexts["Open (1)"].waitForExistence(timeout: 3))
+        app.buttons["item.Clean gutters"].tap()
+        XCTAssertTrue(app.staticTexts["Done (2) · newest first"].waitForExistence(timeout: 3))
+        pause()
+    }
+
+    func testCreatingAListWithAReminder() {
+        launch()
+        app.tabBars.buttons["Lists"].tap()
+        app.buttons["lists.new"].tap()
+        let name = app.textFields["listEditor.name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 3))
+        name.tap()
+        name.typeText("Trip packing")
+        app.switches["listEditor.remind"].switches.firstMatch.tap()
+        pause()
+        app.buttons["listEditor.save"].tap()
+
+        XCTAssertTrue(app.buttons["list.Trip packing"].waitForExistence(timeout: 3))
+        app.tabBars.buttons["Nags"].tap()
+        XCTAssertTrue(status("Trip packing").waitForExistence(timeout: 3))
+    }
+
     // MARK: - Creating and editing
 
     func testEmptyStateLeadsToANewNag() {
