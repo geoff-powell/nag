@@ -123,7 +123,7 @@ final class AppModel {
     // MARK: - Nags
 
     var outstandingCount: Int {
-        state.tasks.filter { $0.isOutstanding(at: .now) }.count
+        state.dueCount(at: .now, calendar: calendar)
     }
 
     /// The key a nag must be scanned with, if it has one that still exists.
@@ -132,7 +132,11 @@ final class AppModel {
     }
 
     func saveTask(_ task: NagTask) {
-        update { $0.save(task, now: .now) }
+        update { state in
+            let saved = state.save(task, now: .now)
+            // A list has at most one nag, so linking this one unlinks any other.
+            if let listID = saved.listID { state.link(taskID: saved.id, toList: listID, at: .now) }
+        }
     }
 
     /// Adds a nag from Shortcuts or Siri, or updates the one made earlier from the same source item.
@@ -259,6 +263,80 @@ final class AppModel {
     func startFromNotification(_ id: UUID) async {
         reload()
         start(id)
+        await waitForSync()
+    }
+
+    // MARK: - Lists
+
+    func saveList(_ list: TaskList) {
+        update { state in
+            var list = list
+            list.title = list.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if state.list(list.id) != list { list.updatedAt = .now }
+            state.upsertList(list)
+        }
+    }
+
+    /// Saves a list from its editor along with its reminder: `nag` is linked to the list (created if
+    /// new), or `nil` unlinks whichever nag the list had.
+    func saveList(_ list: TaskList, nag: NagTask?) {
+        let calendar = calendar
+        update { state in
+            var list = list
+            list.title = list.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if state.list(list.id) != list { list.updatedAt = .now }
+            state.upsertList(list)
+            guard var nag else {
+                state.unlinkList(list.id, at: .now)
+                return
+            }
+            let previous = state.task(nag.id)
+            nag.listID = list.id
+            nag.alignStartToSchedule(previous: previous, now: .now, calendar: calendar)
+            state.save(nag, now: .now)
+            state.link(taskID: nag.id, toList: list.id, at: .now)
+        }
+    }
+
+    func deleteList(_ id: UUID) {
+        update { $0.deleteList(id, at: .now) }
+    }
+
+    func mutateList(_ id: UUID, _ change: (inout TaskList) -> Void) {
+        update { state in
+            guard let index = state.lists.firstIndex(where: { $0.id == id }) else { return }
+            change(&state.lists[index])
+        }
+    }
+
+    func addItem(_ title: String, to listID: UUID) {
+        mutateList(listID) { $0.addItem(title, now: .now) }
+    }
+
+    func setItem(_ itemID: UUID, inList listID: UUID, done: Bool) {
+        update { $0.setItem(itemID, inList: listID, done: done, at: .now) }
+    }
+
+    func deleteItem(_ itemID: UUID, from listID: UUID) {
+        mutateList(listID) { $0.deleteItem(itemID, now: .now) }
+    }
+
+    func saveTag(_ tag: ListTag) {
+        update { state in
+            var tag = tag
+            tag.name = tag.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            tag.updatedAt = .now
+            state.upsertTag(tag)
+        }
+    }
+
+    func deleteTag(_ id: UUID) {
+        update { $0.deleteTag(id, at: .now) }
+    }
+
+    func tickNextFromNotification(_ taskID: UUID) async {
+        reload()
+        perform { try NagActions.tickNextItem(taskID: taskID, store: $0, now: .now) }
         await waitForSync()
     }
 

@@ -49,7 +49,7 @@ struct NagRow: View {
                 .font(.caption)
                 .foregroundStyle(statusColor)
                 .accessibilityIdentifier("status.\(task.title)")
-                if task.isRepeating || needsScan || task.source != nil {
+                if task.isRepeating || needsScan || task.source != nil || list != nil {
                     tags
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -103,6 +103,11 @@ struct NagRow: View {
 
     private var statusText: String {
         if task.isArchived { return "Archived" }
+        if model.state.isSuppressed(task) { return "List done · quiet until something's open" }
+        if task.isOutstanding(at: now), !task.isInWindow(at: now, calendar: model.calendar),
+           let next = task.activeWindow?.nextStart(after: now, calendar: model.calendar) {
+            return "Outside its hours · back \(next.formatted(.relative(presentation: .named)))"
+        }
         if task.isFinished, let done = task.completedAt {
             return "Done \(done.formatted(.relative(presentation: .named)))"
         }
@@ -129,7 +134,12 @@ struct NagRow: View {
         if task.isRepeating { parts.append(Text("\(Image(systemName: "repeat")) \(task.repeatLabel)")) }
         if needsScan { parts.append(Text("\(Image(systemName: "wave.3.right")) Scan to finish")) }
         if let source = task.source { parts.append(Text("\(Image(systemName: "arrow.down.app")) \(source)")) }
+        if let list { parts.append(Text("\(Image(systemName: "checklist")) \(list.doneCount)/\(list.totalCount)")) }
         return parts.dropFirst().reduce(parts.first ?? Text("")) { Text("\($0)   \($1)") }
+    }
+
+    private var list: TaskList? {
+        model.state.linkedList(for: task)
     }
 
     private var statusSymbol: String {
