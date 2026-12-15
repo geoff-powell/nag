@@ -34,6 +34,31 @@ class NagWindowTest {
     }
 
     @Test
+    fun lateDeliveryStillFiresTheEndOfWindowSlot() {
+        val nag = windowed().copy(lastAlert = at("2026-01-05T16:30:00Z"))
+        val late = at("2026-01-05T17:00:01Z")
+        assertEquals(late, nag.reminder(late, null, utc))
+        val after = nag.copy(lastAlert = at("2026-01-05T17:00:00Z")).reminder(late, null, utc)
+        assertEquals(at("2026-01-06T09:30:00Z"), after)
+    }
+
+    @Test
+    fun nominalSlotsSurviveLateDelivery() {
+        var current = windowed()
+        var now = monday
+        val fired = mutableListOf<Long>()
+        while (true) {
+            val r = current.reminder(now, null, utc) ?: break
+            if (r > at("2026-01-05T23:59:00Z")) break
+            fired += r
+            now = r + 5_000L
+            current = current.copy(lastAlert = minOf(r, now))
+        }
+        assertEquals(16, fired.size)
+        assertEquals(at("2026-01-05T17:00:00Z"), fired.last())
+    }
+
+    @Test
     fun endIsInclusiveAndSummaryCountsReminders() {
         val fired = fires(windowed(), monday - 3_600_000L, at("2026-01-05T23:59:00Z"))
         assertEquals(16, fired.size)

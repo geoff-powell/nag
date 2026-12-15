@@ -161,6 +161,11 @@ struct ListEditorView: View {
                 if nag.repeatRule == .everyNDays {
                     Stepper("Every \(nag.repeatEvery) days", value: $nag.repeatEvery, in: 1...365)
                 }
+                if nag.repeatRule == .monthly {
+                    Picker("On day", selection: $nag.monthDay) {
+                        ForEach(1...31, id: \.self) { Text("\($0)").tag($0) }
+                    }
+                }
                 Picker("Escalation", selection: $nag.style.escalation) {
                     ForEach(Escalation.allCases, id: \.self) { Text($0.label).tag($0) }
                 }

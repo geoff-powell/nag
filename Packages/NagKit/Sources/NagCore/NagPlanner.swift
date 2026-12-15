@@ -184,6 +184,7 @@ public struct NagPlanner: Sendable {
             let effectiveTone = task.style.tone ?? tone
             let base = TimeInterval(max(1, task.style.intervalMinutes) * 60)
             let checkIn = task.isStarted(at: now)
+            let contentCheckIn = checkIn
             if checkIn, let workingUntil = task.workingUntil() { considerWake(workingUntil) }
             let list = task.listID.flatMap { listsByID[$0] }
             let category = NagID.Category.forTask(task, canSnooze: (task.snoozesLeft ?? 1) > 0, hasList: list != nil)
@@ -201,18 +202,27 @@ public struct NagPlanner: Sendable {
 
             // Windowed nags only get one-offs: a repeating notification would keep going after the window.
             if let window = task.activeWindow {
-                let dates = windowFireDates(for: task, window: window, from: start, checkIn: checkIn, quietHours: quietHours, now: now, until: until)
+                let dates = windowFireDates(for: task, window: window, from: start, handoffUntil: handoff, quietHours: quietHours, now: now, until: until)
                 if let first = dates.first { considerWake(first.date) }
-                for (date, number, instanceStart) in dates {
+                // Wake independent of fire dates so the plan is rebuilt when the window ends and
+                // before the next one begins, even if no fire falls inside the horizon.
+                if let current = window.instance(containing: now, calendar: calendar) {
+                    considerWake(current.end.addingTimeInterval(1))
+                }
+                if let nextStart = window.nextStart(after: now, calendar: calendar) {
+                    let entersHorizon = nextStart.addingTimeInterval(-horizon)
+                    considerWake(entersHorizon > now ? entersHorizon : nextStart)
+                }
+                for (date, number, instanceStart, checkIn) in dates {
                     let overdue = date.timeIntervalSince(instanceStart)
                     oneOffs.append((date, PlannedNotification(
-                        identifier: "\(prefix)\(Int(date.timeIntervalSince1970))|\(contentKey)",
+                        identifier: "\(prefix)\(Int(date.timeIntervalSince1970))|\(checkIn == contentCheckIn ? contentKey : contentKey + "|w\(checkIn)")",
                         taskID: task.id,
                         trigger: .at(date),
                         title: task.title,
                         body: withProgress(
                             checkIn
-                                ? NagMessages.checkInBody(title: task.title, number: number, working: date.timeIntervalSince(start), tone: effectiveTone)
+                                ? NagMessages.checkInBody(title: task.title, number: number, working: date.timeIntervalSince(task.startedAt ?? start), tone: effectiveTone)
                                 : NagMessages.body(title: task.title, notes: task.notes, number: number, overdue: overdue, tone: effectiveTone),
                             first: number <= 1 && !checkIn
                         ),
@@ -377,15 +387,18 @@ public struct NagPlanner: Sendable {
         for task: NagTask,
         window: NagWindow,
         from start: Date,
-        checkIn: Bool,
+        handoffUntil: Date? = nil,
         quietHours: QuietHours,
         now: Date,
         until: Date
-    ) -> [(date: Date, number: Int, instanceStart: Date)] {
-        var result: [(date: Date, number: Int, instanceStart: Date)] = []
+    ) -> [(date: Date, number: Int, instanceStart: Date, checkIn: Bool)] {
+        var result: [(date: Date, number: Int, instanceStart: Date, checkIn: Bool)] = []
         let base = TimeInterval(window.intervalMinutes * 60)
-        let escalation = checkIn ? Escalation.steady : task.style.escalation
+        let reduced = max(DeviceHandoff.reducedInterval, base)
         for instance in window.instances(from: max(now, start), through: until, calendar: calendar) {
+            // Checked in only if started during this window instance.
+            let checkIn = task.isStarted(at: now) && task.startedAt.map { $0 >= instance.start && $0 <= instance.end } == true
+            let escalation = checkIn ? Escalation.steady : task.style.escalation
             var next = max(instance.start, start)
             var number = 0
             var iterations = 0
@@ -395,9 +408,13 @@ public struct NagPlanner: Sendable {
                 guard fire <= instance.end else { break }
                 number += 1
                 if fire > now, fire <= until, result.last?.date != fire {
-                    result.append((fire, number, instance.start))
+                    result.append((fire, number, instance.start, checkIn))
                 }
-                next = fire.addingTimeInterval(escalation.interval(base: base, overdue: fire.timeIntervalSince(instance.start)))
+                if let handoffUntil, fire < handoffUntil {
+                    next = fire.addingTimeInterval(reduced)
+                } else {
+                    next = fire.addingTimeInterval(escalation.interval(base: base, overdue: fire.timeIntervalSince(instance.start)))
+                }
             }
             if result.count >= maxPending { break }
         }

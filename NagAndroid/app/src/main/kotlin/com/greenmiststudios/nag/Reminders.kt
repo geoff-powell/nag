@@ -33,7 +33,8 @@ internal class NagStore(private val context: Context) {
         val previous = before.nags.associateBy { it.id }
         val retained = after.nags.map { it.id }.toSet()
         before.nags.filterNot { it.id in retained }.forEach { notifications.cancel(it.id, 1) }
-        after.nags.filter { previous[it.id]?.revision != it.revision || after.suppressed(it) }.forEach {
+        after.nags.filter { previous[it.id]?.let { p -> p.revision != it.revision || p.listId != it.listId } == true ||
+            after.suppressed(it) }.forEach {
             notifications.cancel(it.id, 1)
         }
         Reminders.schedule(context, after)
@@ -95,7 +96,9 @@ internal object Reminders {
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
         if (list != null) {
             notification.addAction(0, "Open list", open)
-            list.open.firstOrNull()?.let { notification.addAction(0, "Done: ${it.title}", action(context, nag, "tick")) }
+            list.open.firstOrNull()?.let {
+                notification.addAction(0, "Done: ${it.title}", action(context, nag, "tick", list.id, it.id))
+            }
             if (nag.canSnooze(now)) notification.addAction(0, "Snooze", action(context, nag, "snooze"))
         } else {
             notification.addAction(0, "Done", action(context, nag, "done"))
@@ -105,9 +108,12 @@ internal object Reminders {
         manager.notify(nag.id, 1, notification.build())
     }
 
-    private fun action(context: Context, nag: Nag, command: String): PendingIntent {
+    private fun action(context: Context, nag: Nag, command: String, listId: String? = null, itemId: String? = null): PendingIntent {
         val uri = nagUri(nag.id).buildUpon().appendQueryParameter("revision", nag.revision.toString())
-            .appendQueryParameter("alert", nag.lastAlert.toString()).build()
+            .appendQueryParameter("alert", nag.lastAlert.toString()).apply {
+                if (listId != null) appendQueryParameter("list", listId)
+                if (itemId != null) appendQueryParameter("item", itemId)
+            }.build()
         return PendingIntent.getBroadcast(context, 0,
             Intent(context, ReminderReceiver::class.java).setAction(command).setData(uri),
             PendingIntent.FLAG_IMMUTABLE)
@@ -132,8 +138,9 @@ class ReminderReceiver : BroadcastReceiver() {
             store.update { state ->
                 lists = state.lists
                 state.copy(nags = state.nags.map { nag ->
-                    if (state.reminder(nag, now, zone)?.let { it <= now } == true) {
-                        nag.copy(lastAlert = now).also(delivered::add)
+                    val r = state.reminder(nag, now, zone)
+                    if (r != null && r <= now) {
+                        nag.copy(lastAlert = r).also(delivered::add)
                     } else nag
                 })
             }
@@ -150,8 +157,12 @@ class ReminderReceiver : BroadcastReceiver() {
             val target = state.nags.firstOrNull { nag -> nag.id == data.getQueryParameter("id") &&
                 nag.revision.toString() == data.getQueryParameter("revision") &&
                 nag.lastAlert.toString() == data.getQueryParameter("alert") } ?: return@update state
-            if (intent.action == "tick") target.listId?.let { state.completeNext(it, now) } ?: state
-            else state.copy(nags = state.nags.map { nag ->
+            if (intent.action == "tick") {
+                val listId = data.getQueryParameter("list")
+                val itemId = data.getQueryParameter("item")
+                if (listId == null || itemId == null || target.listId != listId) state
+                else state.completeTask(listId, itemId, now)
+            } else state.copy(nags = state.nags.map { nag ->
                 if (nag.id != target.id) nag
                 else when (intent.action) {
                     "done" -> nag.complete(now, zone)
