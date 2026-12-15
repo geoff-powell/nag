@@ -9,6 +9,7 @@ struct UnlockView: View {
     @Environment(Router.self) private var router
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.fixedNow) private var fixedNow
     @State private var steps: Int?
     @State private var scanning: ScanTarget?
     @State private var typing: TypingTarget?
@@ -21,7 +22,7 @@ struct UnlockView: View {
             Group {
                 if let profile = model.profile(profileID) {
                     TimelineView(.periodic(from: .now, by: 1)) { context in
-                        content(profile, now: context.date)
+                        content(profile, now: fixedNow ?? context.date)
                     }
                 } else {
                     ContentUnavailableView("This lock was deleted", systemImage: "lock.slash")

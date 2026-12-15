@@ -4,6 +4,7 @@ import SwiftUI
 struct LockListView: View {
     @Environment(AppModel.self) private var model
     @Environment(Router.self) private var router
+    @Environment(\.fixedNow) private var fixedNow
     @State private var editor: LockEditorItem?
 
     var body: some View {
@@ -16,7 +17,7 @@ struct LockListView: View {
                         }
                     }
                     ForEach(model.state.profiles) { profile in
-                        LockRow(profile: profile, now: context.date) {
+                        LockRow(profile: profile, now: fixedNow ?? context.date) {
                             editor = .edit(profile)
                         }
                     }
