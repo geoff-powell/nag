@@ -19,9 +19,13 @@ public enum NagID {
         public static let proofNoSnooze = "NAG_PROOF_NO_SNOOZE"
         public static let alert = "NAG_ALERT"
         public static let undo = "NAG_UNDO"
+        /// A nag linked to a list: tick off the next task instead of marking the nag done.
+        public static let list = "NAG_LIST"
+        public static let listNoSnooze = "NAG_LIST_NO_SNOOZE"
 
-        public static func forTask(_ task: NagTask, canSnooze: Bool) -> String {
-            switch (task.proof.keyID != nil, canSnooze) {
+        public static func forTask(_ task: NagTask, canSnooze: Bool, hasList: Bool = false) -> String {
+            if hasList { return canSnooze ? list : listNoSnooze }
+            return switch (task.proof.keyID != nil, canSnooze) {
             case (false, true): nag
             case (false, false): nagNoSnooze
             case (true, true): proof
@@ -39,11 +43,14 @@ public enum NagID {
         public static let snooze60 = "SNOOZE_60"
         public static let scan = "SCAN"
         public static let undo = "UNDO"
+        public static let tickNext = "TICK_NEXT"
+        public static let openList = "OPEN_LIST"
     }
 
     public enum UserInfo {
         public static let taskID = "taskID"
         public static let profileID = "profileID"
+        public static let listID = "listID"
     }
 
     /// DeviceActivity names (iOS).
@@ -165,6 +172,8 @@ extension NagTask {
     /// "Every day", or each custom time: "9:00 AM Mon, Wed, Fri · 11:00 PM Tue, Thu".
     public var repeatLabel: String {
         switch repeatRule {
+        case .custom where activeWindow != nil:
+            activeWindow?.label ?? repeatRule.label
         case .custom where !times.isEmpty:
             times.sorted { $0.minute < $1.minute }.map(\.label).joined(separator: " · ")
         case .everyNDays:

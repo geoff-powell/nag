@@ -120,6 +120,7 @@ extension NagTask {
             proof: proof,
             source: source,
             link: link,
+            window: window,
             now: now
         )
     }
@@ -127,7 +128,7 @@ extension NagTask {
     /// A custom-schedule nag needs at least one time, and every time needs at least one day.
     public var hasValidSchedule: Bool {
         switch repeatRule {
-        case .custom: !times.isEmpty && times.allSatisfy(\.isValid)
+        case .custom: window.map(\.isValid) ?? (!times.isEmpty && times.allSatisfy(\.isValid))
         case .everyNDays: repeatEvery >= 1
         case .monthly: (1...31).contains(monthDay)
         default: true
@@ -138,7 +139,8 @@ extension NagTask {
     public func occurrence(after date: Date, calendar: Calendar) -> Date? {
         switch repeatRule {
         case .custom:
-            times.compactMap { $0.occurrence(after: date, calendar: calendar) }.min()
+            activeWindow.map { $0.nextStart(after: date, calendar: calendar) }
+                ?? times.compactMap { $0.occurrence(after: date, calendar: calendar) }.min()
         case .everyNDays:
             repeatRule.everyNDaysOccurrence(after: date, anchor: startAt, every: repeatEvery, calendar: calendar)
         case .monthly:
@@ -152,7 +154,15 @@ extension NagTask {
     /// changed since `previous`, moves `startAt` to the next scheduled time after `now`.
     public mutating func alignStartToSchedule(previous: NagTask?, now: Date, calendar: Calendar) {
         guard repeatRule == .custom, hasValidSchedule else { return }
-        if let previous, previous.repeatRule == .custom, previous.times == times { return }
+        if let previous, previous.repeatRule == .custom, previous.times == times, previous.window == window { return }
+        // A new window that's already open starts nagging now rather than at the next one.
+        if let current = activeWindow?.instance(containing: now, calendar: calendar)?.start {
+            if current != startAt {
+                startAt = current
+                startedAt = nil
+            }
+            return
+        }
         if let next = occurrence(after: now, calendar: calendar), next != startAt {
             startAt = next
             startedAt = nil
