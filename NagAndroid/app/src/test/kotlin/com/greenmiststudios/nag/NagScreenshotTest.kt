@@ -102,7 +102,7 @@ class NagScreenshotTest {
                     onSelect = {}, onClearDone = {}, onCompletionChange = {})
             }, detail = {
                 if (selected != null) NagDetail(selected, now, TimeZone.UTC,
-                    onBack = {}, onEdit = {}, onShare = {}, onDone = {}, onStart = {}, onSnooze = {},
+                    onEdit = {}, onShare = {}, onDone = {}, onStart = {}, onSnooze = {},
                     onReopen = {}, onArchive = {}, onDuplicate = {}, onDelete = {})
             })
         }
@@ -110,8 +110,8 @@ class NagScreenshotTest {
 
     @Composable
     private fun Shell(page: NagPage, content: @Composable () -> Unit) {
-        NagScaffold(page, remember { SnackbarHostState() }, onLocks = {}, onSettings = {}, onNags = {},
-            onNewNag = {}, content = content)
+        NagScaffold(page, remember { SnackbarHostState() }, onPage = {}, onNewNag = {},
+            content = content)
     }
 
     private companion object {

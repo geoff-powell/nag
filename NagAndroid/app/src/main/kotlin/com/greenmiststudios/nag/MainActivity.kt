@@ -206,11 +206,12 @@ class MainActivity : ComponentActivity() {
             locks -> NagPage.Locks
             else -> NagPage.Nags
         }
-        NagScaffold(page, snackbar, onLocks = { locks = true }, onSettings = { settings = true },
-            onNags = { settings = false; locks = false }, onNewNag = { draft = newNag() }) {
-            if (locks) {
-                AppLocks(appLock, managed) { startActivity(Intent(Settings.ACTION_SETTINGS)) }
-            } else if (settings) {
+        NagScaffold(page, snackbar, onPage = { target ->
+            if (target == NagPage.Nags && page == NagPage.Nags) selected = null
+            settings = target == NagPage.Settings
+            locks = target == NagPage.Locks
+        }, onNewNag = { draft = newNag() }) {
+            if (settings) {
                 SettingsContent(state.quiet, notificationAccess, exactAccess,
                     onNotifications = {
                         if (Build.VERSION.SDK_INT >= 33 &&
@@ -225,7 +226,12 @@ class MainActivity : ComponentActivity() {
                         if (Build.VERSION.SDK_INT >= 31) startActivity(Intent(
                             Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
                     },
-                    onSave = { quiet -> change { it.copy(quiet = quiet) }; settings = false })
+                    onSave = { quiet ->
+                        change { it.copy(quiet = quiet) }
+                        scope.launch { snackbar.showSnackbar("Quiet hours saved") }
+                    })
+            } else if (locks) {
+                AppLocks(appLock, managed) { startActivity(Intent(Settings.ACTION_SETTINGS)) }
             } else {
                 NagPaneLayout(hasSelection = current != null, list = { modifier ->
                     NagList(modifier, state, selected, now, zone, onSelect = { selected = it }, onClearDone = {
@@ -235,7 +241,7 @@ class MainActivity : ComponentActivity() {
                         else complete(nag)
                     })
                 }, detail = {
-                    if (current != null) NagDetail(current, now, zone, onBack = { selected = null },
+                    if (current != null) NagDetail(current, now, zone,
                         onEdit = { draft = current },
                         onShare = { share(current) },
                         onDone = { complete(current) },
@@ -330,7 +336,7 @@ private fun sameLocalDay(first: Long, second: Long, zone: TimeZone): Boolean {
 }
 
 @Composable
-internal fun NagDetail(nag: Nag, now: Long, zone: TimeZone, onBack: () -> Unit, onEdit: () -> Unit,
+internal fun NagDetail(nag: Nag, now: Long, zone: TimeZone, onEdit: () -> Unit,
     onShare: () -> Unit, onDone: () -> Unit, onStart: () -> Unit, onSnooze: (Int) -> Unit,
     onReopen: () -> Unit, onArchive: () -> Unit, onDuplicate: () -> Unit, onDelete: () -> Unit) {
     val context = LocalContext.current
@@ -338,7 +344,6 @@ internal fun NagDetail(nag: Nag, now: Long, zone: TimeZone, onBack: () -> Unit, 
     var moreMenu by remember(nag.id) { mutableStateOf(false) }
     LazyColumn(contentPadding = PaddingValues(24.dp, 16.dp, 24.dp, 96.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { TextButton(onClick = onBack) { Text("All nags") } }
         item { Text(nag.title, style = MaterialTheme.typography.headlineMedium) }
         item { Text(status(nag, now, zone)) }
         if (nag.notes.isNotBlank()) item { Text(nag.notes) }

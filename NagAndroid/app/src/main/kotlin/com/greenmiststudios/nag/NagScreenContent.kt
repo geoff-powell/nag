@@ -3,10 +3,20 @@ package com.greenmiststudios.nag
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
+import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffoldDefaults
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextDecoration
@@ -16,24 +26,34 @@ import com.greenmiststudios.nag.core.NagState
 import com.greenmiststudios.nag.core.Repeat
 import kotlinx.datetime.TimeZone
 
-internal enum class NagPage { Nags, Settings, Locks }
+// Each page is a section in the navigation bar or rail. Lists (#81) goes after Nags.
+internal enum class NagPage(val icon: ImageVector) {
+    Nags(Icons.Filled.Notifications),
+    Locks(Icons.Filled.Lock),
+    Settings(Icons.Filled.Settings),
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun NagScaffold(page: NagPage, snackbar: SnackbarHostState, onLocks: () -> Unit,
-    onSettings: () -> Unit, onNags: () -> Unit, onNewNag: () -> Unit, content: @Composable () -> Unit) {
-    Scaffold(snackbarHost = { SnackbarHost(snackbar) }, topBar = {
-        TopAppBar(title = { Text(page.name) }, actions = {
-            if (page == NagPage.Nags) {
-                TextButton(onClick = onLocks) { Text("Locks") }
-                TextButton(onClick = onSettings) { Text("Settings") }
-            } else TextButton(onClick = onNags) { Text("Nags") }
-        })
-    }, floatingActionButton = {
-        if (page == NagPage.Nags) ExtendedFloatingActionButton(onClick = onNewNag,
-            text = { Text("New nag") }, icon = { Text("+") })
-    }) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) { content() }
+internal fun NagScaffold(page: NagPage, snackbar: SnackbarHostState, onPage: (NagPage) -> Unit,
+    onNewNag: () -> Unit,
+    layoutType: NavigationSuiteType = NavigationSuiteScaffoldDefaults.calculateFromAdaptiveInfo(
+        currentWindowAdaptiveInfo()),
+    content: @Composable () -> Unit) {
+    NavigationSuiteScaffold(navigationSuiteItems = {
+        NagPage.entries.forEach { section ->
+            item(selected = section == page, onClick = { onPage(section) },
+                icon = { Icon(section.icon, contentDescription = null) }, label = { Text(section.name) })
+        }
+    }, layoutType = layoutType) {
+        Scaffold(snackbarHost = { SnackbarHost(snackbar) }, topBar = {
+            TopAppBar(title = { Text(page.name) })
+        }, floatingActionButton = {
+            if (page == NagPage.Nags) ExtendedFloatingActionButton(onClick = onNewNag,
+                text = { Text("New nag") }, icon = { Icon(Icons.Filled.Add, contentDescription = null) })
+        }) { padding ->
+            Box(Modifier.fillMaxSize().padding(padding)) { content() }
+        }
     }
 }
 
