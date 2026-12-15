@@ -56,9 +56,12 @@ public enum NagAlarmSync {
                 guard let start = task.nagStart, !state.isSuppressed(task),
                       let date = task.alarmDate(
                         quietHours: quietHours, focusFilter: state.settings.focusFilter, calendar: calendar
-                      ),
-                      task.activeWindow.map({ $0.instance(containing: date, calendar: calendar) != nil }) ?? true
+                      )
                 else { return nil }
+                let fireAt = quietHours.nextAllowed(after: max(date, now.addingTimeInterval(3)), calendar: calendar)
+                if let window = task.activeWindow, window.instance(containing: fireAt, calendar: calendar) == nil {
+                    return nil
+                }
                 return (task.id, Request(
                     occurrence: task.startAt, start: start, mode: task.style.alarmMode,
                     date: date, title: task.title, canSnooze: (task.snoozesLeft ?? 1) > 0

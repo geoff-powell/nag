@@ -56,7 +56,11 @@ public final class CloudTaskSync: @unchecked Sendable {
         var localChanged = false
         let merged = store.update { state -> SyncedTasks in
             let local = state.syncedTasks
-            let merged = TaskMerge.merge(local, remote, now: now)
+            var merged = TaskMerge.merge(local, remote, now: now)
+            var resolved = state
+            resolved.apply(merged)
+            resolved.resolveListLinkConflicts()
+            merged.tasks = resolved.tasks
             if merged != local {
                 state.apply(merged)
                 localChanged = merged.tasks != local.tasks

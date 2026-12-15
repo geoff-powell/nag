@@ -48,7 +48,7 @@ public enum ListMerge {
             .sorted { ($0.name, $0.id.uuidString) < ($1.name, $1.id.uuidString) }
         let tagIDs = Set(keptTags.map(\.id))
         let keptLists = lists.values
-            .filter { list in deletedLists[list.id.uuidString].map { list.updatedAt > $0 } ?? true }
+            .filter { list in deletedLists[list.id.uuidString].map { list.lastEditedAt > $0 } ?? true }
             .map { list in
                 var list = list
                 list.tagIDs.removeAll { !tagIDs.contains($0) }
@@ -64,7 +64,7 @@ public enum ListMerge {
         guard a != b else { return a }
         let (newer, older) = a.updatedAt != b.updatedAt
             ? (a.updatedAt > b.updatedAt ? (a, b) : (b, a))
-            : (a.title >= b.title ? (a, b) : (b, a))
+            : (tieKey(a) >= tieKey(b) ? (a, b) : (b, a))
         var merged = newer
         merged.deletedItems = mergeTombstones(a.deletedItems, b.deletedItems, now: now)
 
@@ -83,6 +83,15 @@ public enum ListMerge {
             return item
         }
         return merged
+    }
+
+    private static func tieKey(_ list: TaskList) -> String {
+        [
+            list.title,
+            list.stopNagWhenDone ? "1" : "0",
+            list.tagIDs.map(\.uuidString).joined(separator: ","),
+            list.items.map(\.id.uuidString).joined(separator: ","),
+        ].joined(separator: "\u{1F}")
     }
 
     /// The later edit wins; on a tie, the done copy.

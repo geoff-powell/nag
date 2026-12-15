@@ -96,8 +96,9 @@ struct TagFilterBar: View {
                 .font(.subheadline.weight(.medium))
                 .padding(.horizontal, Space.m)
                 .frame(minHeight: 32)
-                .foregroundStyle(isOn ? .white : .primary)
-                .background(isOn ? color : Color.secondary.opacity(0.15), in: Capsule())
+                .foregroundStyle(.primary)
+                .background(isOn ? color.opacity(0.3) : Color.secondary.opacity(0.15), in: Capsule())
+                .overlay { if isOn { Capsule().strokeBorder(color, lineWidth: 2) } }
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)

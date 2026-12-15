@@ -24,12 +24,15 @@ public struct TagPill: View {
     }
 
     public var body: some View {
-        Text(tag.name)
+        HStack(spacing: Space.xs) {
+            Circle().fill(tag.color.color).frame(width: 6, height: 6)
+            Text(tag.name)
+        }
             .font(.caption.weight(.medium))
             .lineLimit(1)
             .padding(.horizontal, Space.s)
             .padding(.vertical, Space.xxs)
-            .foregroundStyle(tag.color.color)
+            .foregroundStyle(.primary)
             .background(tag.color.color.opacity(0.15), in: Capsule())
     }
 }

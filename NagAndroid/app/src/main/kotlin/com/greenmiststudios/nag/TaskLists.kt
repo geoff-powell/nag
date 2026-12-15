@@ -223,7 +223,21 @@ internal fun ListDetail(list: TaskList, state: NagState, now: Long, zone: TimeZo
                         RadioButton(selected = true, onClick = { onToggle(task) },
                             modifier = Modifier.semantics { contentDescription = "Reopen ${task.title}" })
                     },
-                    trailingContent = { task.completedAt?.let { Text(completedText(it, now, javaZone)) } })
+                    trailingContent = {
+                        var menu by remember(task.id) { mutableStateOf(false) }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            task.completedAt?.let { Text(completedText(it, now, javaZone)) }
+                            Box {
+                                TextButton(onClick = { menu = true },
+                                    modifier = Modifier.semantics { contentDescription = "More for ${task.title}" }) {
+                                    Text("⋮")
+                                }
+                                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                    DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = false; onDeleteItem(task) })
+                                }
+                            }
+                        }
+                    })
             }
         }
     }
@@ -342,7 +356,7 @@ internal fun ListEditor(list: TaskList, state: NagState, onDismiss: () -> Unit,
                 val nag = if (create) {
                     val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
                     val anchor = (0..7L).asSequence().map { today.plusDays(it) }
-                        .filter { repeat != Repeat.Weekly || it.dayOfWeek == DayOfWeek.of(weekday) }
+                        .filter { when (repeat) { Repeat.Weekly -> it.dayOfWeek == DayOfWeek.of(weekday); Repeat.Weekdays -> it.dayOfWeek != DayOfWeek.SATURDAY && it.dayOfWeek != DayOfWeek.SUNDAY; else -> true } }
                         .map { it.atTime(minute / 60, minute % 60).atZone(zone).toInstant().toEpochMilli() }
                         .first { it > now }
                     Nag(UUID.randomUUID().toString(), saved.title, Schedule(anchor, repeat),

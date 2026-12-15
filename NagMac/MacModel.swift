@@ -441,7 +441,10 @@ final class MacModel {
             list.setTags(tagIDs.filter { tagID in state.tags.contains { $0.id == tagID } }, now: now)
             state.upsertList(list)
             if var nag = reminder {
-                nag.alignStartToSchedule(previous: state.task(nag.id), now: now, calendar: calendar)
+                nag.moveStartOffWeekendIfWeekdays(calendar: calendar)
+                let previous = state.task(nag.id)
+                nag.alignStartToSchedule(previous: previous, now: now, calendar: calendar)
+                nag.adoptLiveState(from: previous)
                 let saved = state.save(nag, now: now)
                 state.link(taskID: saved.id, toList: id, at: now)
             } else {

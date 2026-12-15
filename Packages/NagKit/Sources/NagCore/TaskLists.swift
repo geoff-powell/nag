@@ -141,6 +141,9 @@ extension TaskList {
         items.filter(\.isDone).sorted { ($0.completedAt ?? .distantPast) > ($1.completedAt ?? .distantPast) }
     }
 
+    /// Latest change to the list or any of its items. Used to decide whether a deletion tombstone wins.
+    public var lastEditedAt: Date { items.map(\.updatedAt).reduce(updatedAt, max) }
+
     public var nextOpenItem: TaskItem? { items.first { !$0.isDone } }
 
     public var fractionDone: Double { items.isEmpty ? 0 : Double(doneCount) / Double(totalCount) }
@@ -200,7 +203,8 @@ extension TaskList {
         let before = open[..<min(destination, open.count)].filter { item in !moving.contains { $0.id == item.id } }.count
         open.removeAll { item in moving.contains { $0.id == item.id } }
         open.insert(contentsOf: moving, at: min(before, open.count))
-        let reordered = open + items.filter(\.isDone)
+        var it = open.makeIterator()
+        let reordered = items.map { $0.isDone ? $0 : it.next()! }
         guard reordered.map(\.id) != items.map(\.id) else { return }
         items = reordered
         updatedAt = now
@@ -295,6 +299,18 @@ extension NagState {
         guard let index = tasks.firstIndex(where: { $0.id == taskID }), tasks[index].listID != listID else { return }
         tasks[index].listID = listID
         tasks[index].updatedAt = now
+    }
+
+    /// After a merge, keeps one nag per list: the latest update wins (tie: higher ID). Others are
+    /// unlinked without touching `updatedAt`, so every device resolves it the same way.
+    public mutating func resolveListLinkConflicts() {
+        let byList = Dictionary(grouping: tasks.indices.filter { tasks[$0].listID != nil }) { tasks[$0].listID! }
+        for indices in byList.values where indices.count > 1 {
+            let keep = indices.max {
+                (tasks[$0].updatedAt, tasks[$0].id.uuidString) < (tasks[$1].updatedAt, tasks[$1].id.uuidString)
+            }!
+            for index in indices where index != keep { tasks[index].listID = nil }
+        }
     }
 
     /// Unlinks whichever nag reminds you about `listID`.

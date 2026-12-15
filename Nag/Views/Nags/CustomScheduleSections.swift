@@ -18,6 +18,7 @@ struct FrequencyView: View {
 struct CustomScheduleSections: View {
     @Binding var task: NagTask
     @Environment(\.calendar) private var calendar
+    @State private var savedTimes: [NagTime]?
 
     private static let intervals = [5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240]
 
@@ -52,6 +53,7 @@ struct CustomScheduleSections: View {
             set: { mode in
                 switch mode {
                 case .window:
+                    if task.window == nil { savedTimes = task.times }
                     let first = task.times.first
                     task.setWindow(NagWindow(
                         startMinute: first?.minute ?? 9 * 60 + 30,
@@ -60,6 +62,8 @@ struct CustomScheduleSections: View {
                     ))
                 case .times:
                     task.window = nil
+                    if let saved = savedTimes, !saved.isEmpty { task.times = saved }
+                    savedTimes = nil
                 }
             }
         )
