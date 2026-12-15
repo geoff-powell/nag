@@ -83,6 +83,50 @@ xcodebuild test -scheme NagMac -destination 'platform=macOS' -only-testing:NagMa
 
 The first run asks for Accessibility access for the test runner.
 
+#### Snapshot tests
+
+`NagSnapshotTests` (iPhone) and `NagMacSnapshotTests` (Mac) render the apps' SwiftUI screens with
+[swift-snapshot-testing](https://github.com/pointfreeco/swift-snapshot-testing) and compare them with
+PNG goldens committed next to the tests in `__Snapshots__`. Android has its own Paparazzi suite; see
+[Screenshot tests](NagAndroid/README.md#screenshot-tests).
+
+- **iPhone:** the nag list (every section, and empty), the nag editor, the Lists tab (full and empty),
+  a list and the list editor, the locks list, the unlock flow and settings. Each is rendered in light, in
+  dark, and in light at the first accessibility text size, on an iPhone 18 Pro screen. Nag only runs on
+  iPhone, so there are no iPad goldens.
+- **Mac:** the Nags, Lists, Locks and Settings sections of the main window, a list, the nag and list
+  editors and the menu bar extra, in light and dark. The sections are drawn without the sidebar, because
+  AppKit draws its vibrant labels outside what a view snapshot can capture.
+
+The fixtures are the UI tests' seeds plus a few nags, lists and locks. Time is pinned to 09:30 UTC on
+Tuesday 10 March 2026 through the `fixedNow` environment value. The test schemes set the UTC time zone and
+the en_US locale, animations are off, and the models stay off iCloud, notifications, Screen Time and
+launch at login.
+
+Liquid Glass adds noise that changes from frame to frame, so the iPhone goldens are rendered with Reduce
+Transparency on, which draws the glass opaque. The script turns it on in the simulator. iPhone renders are
+compared pixel by pixel: a pixel counts as different when a channel is off by more than 8 out of 255, and
+up to 100 may differ, which a one-character text change already exceeds.
+
+```sh
+scripts/snapshot-tests.sh            # compare both apps with the goldens (ios or mac for one)
+scripts/snapshot-tests.sh --record   # re-record after an intentional visual change
+```
+
+The script creates an iPhone 18 Pro simulator on iOS 27.2 if needed. Install the general iOS 27.2
+runtime (build 24B8117) with `xcodebuild -downloadPlatform iOS -buildVersion 24B8117`: asking for 27.2
+gets the iPhone Duo runtime instead. Goldens depend on the Xcode, simulator and macOS versions, so record
+with Xcode 27.2, which the Tests workflow uses. Recording rewrites every golden. Check the changed PNGs
+with `git diff` before committing them, and delete the PNGs of renamed or removed tests. To record one test, run `xcodebuild
+test` with `-only-testing:` and `TEST_RUNNER_SNAPSHOT_TESTING_RECORD=all`.
+
+When a snapshot differs, the script copies its reference, failure and difference images to
+`build/snapshots/ios-failures` or `build/snapshots/mac-failures`. The Tests workflow runs the script on
+GitHub's `xcode-27` runner and uploads those images and the result bundles as the `snapshot-failures`
+artifact. The committed goldens were recorded with Xcode 27.3, and the Mac ones on macOS 27.2; that runner
+has Xcode 27.2 and macOS 27.0. If a check fails there only because of those versions, use the artifact's
+failure images as the goldens.
+
 ## Releasing
 
 ### iPhone: TestFlight
