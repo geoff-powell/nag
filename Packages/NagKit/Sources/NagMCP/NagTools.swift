@@ -30,7 +30,9 @@ public struct NagTools: Sendable {
         """
         Nag reminds the user about each nag, again and again, until it's marked done. Use create_nag for \
         things the user mustn't forget. Pass external_id (the ID of the email, event or task the nag comes \
-        from) so that calling create_nag again updates that nag instead of adding a duplicate. Times \
+        from) so that calling create_nag again updates that nag instead of adding a duplicate. Task lists \
+        hold things the user works through over days; use list_lists, then add_list_tasks and \
+        complete_list_task, naming a list by its id or title. Times \
         without a time zone are the user's local time. The user's time zone is \
         \(calendar.timeZone.identifier), and it's now \(Self.timestamp(clock(), calendar: calendar)).
         """
@@ -130,6 +132,66 @@ public struct NagTools: Sendable {
                 "inputSchema": Self.lookupSchema,
                 "annotations": ["readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false],
             ],
+            [
+                "name": "list_lists",
+                "title": "List task lists",
+                "description": "Lists the user's task lists with their tags, progress, open and done tasks, and the nag that reminds about each.",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "tag": ["type": "string", "description": "Only lists with this tag."],
+                        "list": ["type": "string", "description": "Only this list: its id or title."],
+                    ],
+                ],
+                "annotations": ["readOnlyHint": true, "openWorldHint": false],
+            ],
+            [
+                "name": "create_list",
+                "title": "Create task list",
+                "description": "Adds a task list, optionally with tags and tasks. Tags that don't exist yet are created.",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "title": ["type": "string", "description": "The list's name, such as Trip packing."],
+                        "tags": ["type": "array", "items": ["type": "string"], "description": "Tag names, such as [\"work\"]."],
+                        "tasks": ["type": "array", "items": ["type": "string"], "description": "Tasks to start with, in order."],
+                    ],
+                    "required": ["title"],
+                ],
+                "annotations": ["readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false],
+            ],
+            [
+                "name": "add_list_tasks",
+                "title": "Add tasks to a list",
+                "description": "Adds tasks to the end of a task list. If the list's nag was quiet because everything was done, it starts reminding again.",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "list": ["type": "string", "description": "The list's id or title."],
+                        "tasks": ["type": "array", "items": ["type": "string"], "minItems": 1, "description": "Task titles, in order."],
+                    ],
+                    "required": ["list", "tasks"],
+                ],
+                "annotations": ["readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false],
+            ],
+            [
+                "name": "complete_list_task",
+                "title": "Tick off a list task",
+                "description": """
+                    Ticks off a task on a list, or the next open task when task is left out. Ticking a task \
+                    off counts as starting the list's nag. Pass done: false to put a task back.
+                    """,
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "list": ["type": "string", "description": "The list's id or title."],
+                        "task": ["type": "string", "description": "The task's id or title. Leave out for the next open task."],
+                        "done": ["type": "boolean", "description": "false puts a done task back on the open list. Default true."],
+                    ],
+                    "required": ["list"],
+                ],
+                "annotations": ["readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false],
+            ],
         ]
     }
 
@@ -151,6 +213,10 @@ public struct NagTools: Sendable {
         case "list_nags": list(arguments)
         case "complete_nag": complete(arguments, clientName: clientName)
         case "snooze_nag": snooze(arguments, clientName: clientName)
+        case "list_lists": listLists(arguments)
+        case "create_list": createList(arguments)
+        case "add_list_tasks": addListTasks(arguments)
+        case "complete_list_task": completeListTask(arguments)
         default: nil
         }
     }
@@ -290,6 +356,143 @@ public struct NagTools: Sendable {
         guard let externalID = arguments["external_id"]?.stringValue else { return nil }
         let source = Self.source(arguments["source"]?.stringValue, clientName: clientName)
         return state.tasks.firstIndex { $0.externalID == externalID && $0.source == source }
+    }
+
+    // MARK: - Lists
+
+    private func listLists(_ arguments: [String: JSONValue]) -> JSONValue {
+        let state = store.load()
+        var lists = state.lists.sorted { ($0.createdAt, $0.id.uuidString) < ($1.createdAt, $1.id.uuidString) }
+        if let name = arguments["tag"]?.stringValue {
+            guard let tag = state.tag(named: name) else {
+                return Self.failure("There's no tag called “\(name)”. Tags: \(state.sortedTags.map(\.name).joined(separator: ", ")).")
+            }
+            lists = lists.filter { $0.hasTag(tag.id) }
+        }
+        if let text = arguments["list"]?.stringValue {
+            switch state.findList(text) {
+            case .success(let list): lists = [list]
+            case .failure(let error): return Self.failure(Self.message(error, kind: "list", text: text))
+            }
+        }
+        let described = lists.map { describe($0, in: state) }
+        let result: JSONValue = ["count": .int(described.count), "lists": .array(described)]
+        return Self.success(result.prettyString(), structured: result)
+    }
+
+    private func createList(_ arguments: [String: JSONValue]) -> JSONValue {
+        guard let title = arguments["title"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else {
+            return Self.failure("The list needs a title.")
+        }
+        guard let tagNames = Self.strings(arguments["tags"]), let tasks = Self.strings(arguments["tasks"]) else {
+            return Self.failure("“tags” and “tasks” must be lists of strings.")
+        }
+        let now = clock()
+        let (list, state) = store.update { state -> (TaskList, NagState) in
+            let tagIDs = tagNames.compactMap { state.tag(named: $0, creatingAt: now)?.id }
+            var list = TaskList(title: title, tagIDs: [], now: now)
+            list.setTags(tagIDs, now: now)
+            for task in tasks { list.addItem(task, now: now) }
+            state.upsertList(list)
+            return (list, state)
+        }
+        onChange()
+        let described = describe(list, in: state)
+        return Self.success("Added the list “\(list.title)”.\n\(described.prettyString())", structured: ["list": described])
+    }
+
+    private func addListTasks(_ arguments: [String: JSONValue]) -> JSONValue {
+        guard let tasks = Self.strings(arguments["tasks"]), !tasks.isEmpty else {
+            return Self.failure("Pass the tasks to add as a list of strings.")
+        }
+        return withList(arguments) { list in
+            let saved = try NagActions.addListItems(tasks, listID: list.id, store: store, now: clock())
+            let added = saved.items.count - list.items.count
+            return "Added \(added == 1 ? "1 task" : "\(added) tasks") to “\(saved.title)”."
+        }
+    }
+
+    private func completeListTask(_ arguments: [String: JSONValue]) -> JSONValue {
+        let done = arguments["done"]?.boolValue ?? true
+        let taskText = arguments["task"]?.stringValue
+        return withList(arguments) { list in
+            var itemID: UUID?
+            if let taskText {
+                switch list.findItem(taskText, done: !done) {
+                case .success(let item): itemID = item.id
+                case .failure(let error): throw ToolFailure(message: Self.message(error, kind: "task", text: taskText))
+                }
+            } else if !done {
+                throw ToolFailure(message: "Name the task to put back.")
+            }
+            let item = try NagActions.setListItem(itemID, listID: list.id, done: done, store: store, now: clock())
+            return done ? "Ticked off “\(item.title)” on “\(list.title)”." : "Put “\(item.title)” back on “\(list.title)”."
+        }
+    }
+
+    /// Finds the list the arguments name, runs `change`, and reports the list afterwards.
+    private func withList(_ arguments: [String: JSONValue], _ change: (TaskList) throws -> String) -> JSONValue {
+        guard let text = arguments["list"]?.stringValue else { return Self.failure("Name the list by its id or title.") }
+        let state = store.load()
+        let list: TaskList
+        switch state.findList(text) {
+        case .success(let found): list = found
+        case .failure(let error): return Self.failure(Self.message(error, kind: "list", text: text))
+        }
+        let summary: String
+        do {
+            summary = try change(list)
+        } catch let failure as ToolFailure {
+            return Self.failure(failure.message)
+        } catch let failure as NagActions.Failure {
+            return Self.failure(failure.errorDescription ?? "Nag couldn't change that list.")
+        } catch {
+            return Self.failure(error.localizedDescription)
+        }
+        onChange()
+        let updated = store.load()
+        let described = updated.list(list.id).map { describe($0, in: updated) } ?? .null
+        return Self.success("\(summary)\n\(described.prettyString())", structured: ["list": described])
+    }
+
+    func describe(_ list: TaskList, in state: NagState) -> JSONValue {
+        func item(_ item: TaskItem) -> JSONValue {
+            var value: [String: JSONValue] = ["id": .string(item.id.uuidString), "title": .string(item.title)]
+            if let done = item.completedAt { value["completed_at"] = .string(Self.timestamp(done, calendar: calendar)) }
+            return .object(value)
+        }
+        var value: [String: JSONValue] = [
+            "id": .string(list.id.uuidString),
+            "title": .string(list.title),
+            "tags": .array(list.tagIDs.compactMap(state.tag).map { .string($0.name) }),
+            "done": .int(list.doneCount),
+            "total": .int(list.totalCount),
+            "open_tasks": .array(list.openItems.map(item)),
+            "done_tasks": .array(list.doneItems.map(item)),
+            "stop_nag_when_done": .bool(list.stopNagWhenDone),
+        ]
+        if let nag = state.linkedTask(forList: list.id) {
+            value["nag"] = ["id": .string(nag.id.uuidString), "title": .string(nag.title), "quiet": .bool(state.isSuppressed(nag))]
+        }
+        return .object(value)
+    }
+
+    static func message(_ error: ListLookupError, kind: String, text: String) -> String {
+        switch error {
+        case .noMatch:
+            kind == "list" ? "No list matches “\(text)”. Use list_lists to find it." : "No task matches “\(text)”."
+        case .ambiguous(let titles):
+            "More than one \(kind) matches “\(text)”: \(titles.joined(separator: ", ")). Use its id or full title."
+        }
+    }
+
+    /// Empty when missing, a string as one item, `nil` for anything other than strings.
+    static func strings(_ value: JSONValue?) -> [String]? {
+        guard let value, !value.isNull else { return [] }
+        if case .string(let single) = value { return [single] }
+        guard case .array(let items) = value else { return nil }
+        let strings = items.compactMap(\.stringValue)
+        return strings.count == items.count ? strings : nil
     }
 
     // MARK: - Output
