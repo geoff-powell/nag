@@ -94,7 +94,7 @@ struct MCPProtocolTests {
             Issue.record("No tool list")
             return
         }
-        #expect(list.compactMap { $0["name"]?.stringValue } == ["create_nag", "list_nags", "complete_nag", "snooze_nag"])
+        #expect(list.compactMap { $0["name"]?.stringValue } == ["create_nag", "list_nags", "complete_nag", "snooze_nag", "list_lists", "create_list", "add_list_tasks", "complete_list_task"])
         #expect(list.allSatisfy { $0["inputSchema"]?["type"] == "object" })
     }
 
@@ -262,5 +262,87 @@ struct NagToolTests {
         #expect(fixture.store.load().tasks[0].snoozedUntil == fixture.date(28, 10, 10))
 
         #expect(fixture.call("snooze_nag", ["id": .string(later.id.uuidString)])["isError"] == true)
+    }
+}
+
+struct ListToolTests {
+    func seeded(_ fixture: MCPFixture) -> (TaskList, NagTask) {
+        var list = TaskList(title: "Weekend chores", now: fixture.date(27, 9))
+        list.addItem("Clean gutters", now: fixture.date(27, 9))
+        list.addItem("Mow", now: fixture.date(27, 9))
+        let nag = NagTask(title: "Weekend chores", startAt: fixture.date(28, 9), repeatRule: .weekly, listID: list.id, now: fixture.date(27, 9))
+        fixture.store.update {
+            $0.lists = [list]
+            $0.tasks = [nag]
+        }
+        return (list, nag)
+    }
+
+    @Test func createListMakesItsTagsAndTasks() {
+        let fixture = MCPFixture()
+        let result = fixture.call("create_list", ["title": "Trip packing", "tags": ["travel", "Travel", "home"], "tasks": ["Passport", "Charger"]])
+        #expect(result["isError"] == false)
+        let state = fixture.store.load()
+        #expect(state.lists.first?.items.map(\.title) == ["Passport", "Charger"])
+        #expect(state.tags.map(\.name).sorted() == ["home", "travel"])
+        #expect(state.lists.first?.tagIDs.count == 2)
+        #expect(result["structuredContent"]?["list"]?["total"] == 2)
+        #expect(fixture.changes == 1)
+        #expect(fixture.call("create_list", ["title": " "])["isError"] == true)
+    }
+
+    @Test func listListsFiltersByTagAndShowsTheNag() {
+        let fixture = MCPFixture()
+        let (list, nag) = seeded(fixture)
+        fixture.call("create_list", ["title": "Sprint", "tags": ["work"]])
+        let all = fixture.call("list_lists")
+        #expect(all["structuredContent"]?["count"] == 2)
+        func lists(_ result: JSONValue) -> [JSONValue] {
+            guard case .array(let lists) = result["structuredContent"]?["lists"] else { return [] }
+            return lists
+        }
+        let work = lists(fixture.call("list_lists", ["tag": "WORK"]))
+        #expect(work.map { $0["title"] } == ["Sprint"])
+        let one = lists(fixture.call("list_lists", ["list": .string(list.id.uuidString)]))
+        #expect(one.first?["nag"]?["id"] == .string(nag.id.uuidString))
+        #expect(fixture.call("list_lists", ["tag": "nope"])["isError"] == true)
+    }
+
+    @Test func addTasksByListTitle() {
+        let fixture = MCPFixture()
+        seeded(fixture)
+        let result = fixture.call("add_list_tasks", ["list": "weekend", "tasks": ["Bins", "  "]])
+        #expect(result["isError"] == false)
+        #expect(fixture.store.load().lists[0].items.map(\.title) == ["Clean gutters", "Mow", "Bins"])
+        #expect(fixture.call("add_list_tasks", ["list": "Nowhere", "tasks": ["x"]])["isError"] == true)
+        #expect(fixture.call("add_list_tasks", ["list": "weekend", "tasks": [" "]])["isError"] == true)
+    }
+
+    @Test func completeTicksTheNamedOrNextTaskAndStartsTheNag() {
+        let fixture = MCPFixture()
+        let (_, nag) = seeded(fixture)
+        let next = fixture.call("complete_list_task", ["list": "Weekend chores"])
+        #expect(next["isError"] == false)
+        #expect(next["content"]?.prettyString().contains("Clean gutters") == true)
+        #expect(fixture.store.load().task(nag.id)?.startedAt == fixture.now)
+
+        fixture.call("complete_list_task", ["list": "Weekend chores", "task": "mow"])
+        let state = fixture.store.load()
+        #expect(state.lists[0].isComplete)
+        #expect(state.isSuppressed(state.tasks[0]))
+        #expect(fixture.call("complete_list_task", ["list": "Weekend chores"])["isError"] == true)
+
+        let back = fixture.call("complete_list_task", ["list": "Weekend chores", "task": "Mow", "done": false])
+        #expect(back["isError"] == false)
+        #expect(fixture.store.load().lists[0].openItems.map(\.title) == ["Mow"])
+    }
+
+    @Test func ambiguousNamesAskForMore() {
+        let fixture = MCPFixture()
+        fixture.call("create_list", ["title": "Work errands"])
+        fixture.call("create_list", ["title": "Home errands"])
+        let result = fixture.call("add_list_tasks", ["list": "errands", "tasks": ["x"]])
+        #expect(result["isError"] == true)
+        #expect(result["content"]?.prettyString().contains("More than one list") == true)
     }
 }
