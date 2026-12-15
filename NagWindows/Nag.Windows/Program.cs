@@ -40,11 +40,16 @@ internal static class Program
                 if (File.Exists(store.FilePath))
                     throw new InvalidOperationException("Demo mode requires an empty NAG_WINDOWS_HOME; an existing store was found.");
             }
+            var demoTag = new ListTag { Name = "work", ColorName = "teal" };
+            var demoList = new TaskList { Title = "Sprint follow-ups", TagIds = [demoTag.Id] };
+            if (demo) foreach (string task in new[] { "Reply to API review comments", "Update rollout doc", "Book retro room" }) demoList.AddItem(task, DateTimeOffset.UtcNow);
             var state = demo ? new State
             {
                 Reminders = [new() { Title = "Take your vitamins", Notes = "A glass of water. One small step.", Due = DateTime.Now.AddMinutes(-20) },
                     new() { Title = "Step outside for a walk", Due = DateTime.Now.AddHours(1), Repeat = Repeat.Daily },
-                    new() { Title = "Send the project update", Notes = "Start with three bullet points.", Due = DateTime.Now.AddMinutes(-5) }]
+                    new() { Title = "Send the project update", Notes = "Start with three bullet points.", Due = DateTime.Now.AddMinutes(-5) },
+                    new() { Title = "Sprint follow-ups", Due = DateTime.Now.Date.AddDays(1).AddHours(9), Repeat = Repeat.Daily, ListId = demoList.Id }],
+                Lists = [demoList], Tags = [demoTag]
             } : store.Load();
             using var window = new MainWindow(store, state, demo);
             if (args.Contains("--background")) window.StartInTray = true;

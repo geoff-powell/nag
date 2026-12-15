@@ -25,33 +25,56 @@ public sealed record Reminder
     [JsonRequired] public bool Finished { get; set; }
 
     public bool Archived { get; set; }
+    // Optional, so stores written before lists and windows existed still load.
+    public Guid? ListId { get; set; }
+    // A windowed nag ignores Repeat; it keeps Repeat = Daily and Due = the window start so older builds nag once a day.
+    public NagWindow? Window { get; set; }
+    // Windows has no separate work-period setting: starting quiets the nag for one base interval.
+    public DateTimeOffset? StartedAt { get; set; }
 
+    [JsonIgnore] public int BaseInterval => Window?.IntervalMinutes ?? IntervalMinutes;
     // `now` is an instant; Due and quiet hours compare against its local wall clock.
-    public bool Outstanding(DateTimeOffset now) => !Archived && !Finished && Due <= now.LocalDateTime;
+    // A windowed nag is only outstanding inside a window instance.
+    public bool Outstanding(DateTimeOffset now) => !Archived && !Finished && Due <= now.LocalDateTime
+        && (Window is null || Window.InstanceAt(now.LocalDateTime) is not null);
+    public bool CanComplete(DateTimeOffset now) => !Archived && !Finished && (Window is null && Repeat == Repeat.Once || Due <= now.LocalDateTime);
     public static readonly TimeSpan FutureHorizon = TimeSpan.FromHours(24);
     // Not due within the next 24 hours.
     public bool Future(DateTimeOffset now) => !Archived && !Finished && Due - now.LocalDateTime > FutureHorizon;
     public bool Snoozed(DateTimeOffset now) => Outstanding(now) && SnoozedUntil > now;
-    public string Status(DateTimeOffset now) => Archived ? "Archived" : Finished ? "Done" : Snoozed(now) ? "Snoozed" : Outstanding(now) ? "Due" : Future(now) ? "Future" : "Upcoming";
+    public bool Working(DateTimeOffset now) => Outstanding(now) && StartedAt is { } started && now < started.AddMinutes(BaseInterval);
+    public string Status(DateTimeOffset now) => Archived ? "Archived" : Finished ? "Done" : Snoozed(now) ? "Snoozed" : Working(now) ? "Started" : Outstanding(now) ? "Due" : Future(now) ? "Future" : "Upcoming";
+    // Escalation for a windowed nag counts from the start of the current instance.
+    private DateTime OverdueFrom(DateTime local) => Window?.InstanceAt(local) is { } instance && instance.Start > Due ? instance.Start : Due;
+    public TimeSpan Waited(DateTimeOffset now) => now.LocalDateTime - OverdueFrom(now.LocalDateTime);
     public double NotificationInterval(DateTimeOffset now)
     {
-        double overdue = Math.Max(0, (now.LocalDateTime - Due).TotalMinutes);
+        double overdue = Math.Max(0, Waited(now).TotalMinutes);
+        int interval = BaseInterval;
         return Escalation switch
         {
-            Escalation.Relentless => Math.Max(1, IntervalMinutes / Math.Pow(2, Math.Min(30, Math.Floor(overdue / 30)))),
-            Escalation.Gentle => Math.Max(1, Math.Max(IntervalMinutes / 2d, IntervalMinutes * Math.Pow(.75, Math.Floor(overdue / 60)))),
-            _ => IntervalMinutes
+            Escalation.Relentless => Math.Max(1, interval / Math.Pow(2, Math.Min(30, Math.Floor(overdue / 30)))),
+            Escalation.Gentle => Math.Max(1, Math.Max(interval / 2d, interval * Math.Pow(.75, Math.Floor(overdue / 60)))),
+            _ => interval
         };
     }
-    public string Message(DateTimeOffset now) => (now.LocalDateTime - Due).TotalMinutes switch
+    public string Message(DateTimeOffset now) => Waited(now).TotalMinutes switch
     {
         >= 180 => "Still here. Take one small step, then mark it done.",
         >= 60 => "This is overdue. Two minutes is enough to start.",
         >= 15 => "Still waiting. Try the smallest next step.",
         _ => string.IsNullOrWhiteSpace(Notes) ? "It's time. Start with the smallest step." : Notes
     };
-    public bool ShouldNotify(DateTimeOffset now, Settings settings) => Outstanding(now) && !Snoozed(now)
-        && !settings.IsQuiet(now) && (LastNotified is null || (now - LastNotified.Value).TotalMinutes >= NotificationInterval(now));
+    public bool ShouldNotify(DateTimeOffset now, Settings settings) => Outstanding(now) && !Snoozed(now) && !Working(now)
+        && !settings.IsQuiet(now) && (LastNotified is null || NewWindowInstance(now) || (now - LastNotified.Value).TotalMinutes >= NotificationInterval(now));
+    private bool NewWindowInstance(DateTimeOffset now) => Window is not null && LastNotified!.Value.LocalDateTime < OverdueFrom(now.LocalDateTime);
+    // Windowed nags record whole minutes, so polling delays don't push later fires past the window end.
+    public void MarkNotified(DateTimeOffset now) =>
+        LastNotified = Window is null ? now : new DateTimeOffset(now.Ticks - now.Ticks % TimeSpan.TicksPerMinute, now.Offset);
+    public void Start(DateTimeOffset now)
+    {
+        if (Outstanding(now)) StartedAt = now;
+    }
     public void Snooze(DateTimeOffset now)
     {
         if (!Outstanding(now) || Snoozed(now) || SnoozeCount >= MaxSnoozes)
@@ -64,7 +87,13 @@ public sealed record Reminder
     {
         if (Archived || Finished) return;
         DateTime now = instant.LocalDateTime;
-        if (Repeat == Repeat.Once) Finished = true;
+        if (Window is not null)
+        {
+            if (Due > now) throw new InvalidOperationException("This nag is not due yet.");
+            // Done ends today's window; the nag picks up at the next one.
+            Due = Window.NextStartAfter(now);
+        }
+        else if (Repeat == Repeat.Once) Finished = true;
         else
         {
             // Skip missed occurrences, retaining the scheduled hour and weekday.
@@ -87,6 +116,7 @@ public sealed record Reminder
         SnoozeCount = 0;
         SnoozedUntil = null;
         LastNotified = null;
+        StartedAt = null;
     }
     public void Validate()
     {
@@ -94,6 +124,7 @@ public sealed record Reminder
             || IntervalMinutes is < 1 or > 1440 || SnoozeMinutes is < 1 or > 1440 || MaxSnoozes is < 0 or > 100
             || SnoozeCount < 0 || !Enum.IsDefined(Repeat) || !Enum.IsDefined(Escalation))
             throw new InvalidDataException("Invalid reminder settings.");
+        Window?.Validate();
     }
 }
 
@@ -129,15 +160,25 @@ public sealed record State
     [JsonRequired] public List<Reminder> Reminders { get; set; } = [];
     [JsonRequired] public List<AppLock> Locks { get; set; } = [];
     [JsonRequired] public Settings Settings { get; set; } = new();
+    // Not required, so stores written before lists existed still load.
+    public List<TaskList> Lists { get; set; } = [];
+    public List<ListTag> Tags { get; set; } = [];
     public void Validate()
     {
-        if (Version != 1 || Reminders is null || Locks is null || Settings is null)
+        if (Version != 1 || Reminders is null || Locks is null || Settings is null || Lists is null || Tags is null)
             throw new InvalidDataException("Unsupported or incomplete Windows store.");
         if (Settings.QuietStartHour is < 0 or > 23 || Settings.QuietEndHour is < 0 or > 23)
             throw new InvalidDataException("Invalid quiet hours.");
         foreach (var reminder in Reminders) reminder.Validate();
         if (Reminders.Select(n => n.Id).Distinct().Count() != Reminders.Count)
             throw new InvalidDataException("Duplicate reminder IDs.");
+        foreach (var list in Lists) list.Validate();
+        if (Lists.Select(l => l.Id).Distinct().Count() != Lists.Count || Tags.Select(t => t.Id).Distinct().Count() != Tags.Count
+            || Tags.Any(t => string.IsNullOrWhiteSpace(t.Name) || t.Name.Length > 50))
+            throw new InvalidDataException("Invalid lists or tags.");
+        var linked = Reminders.Where(n => n.ListId is not null).Select(n => n.ListId).ToList();
+        if (linked.Distinct().Count() != linked.Count)
+            throw new InvalidDataException("A list is linked to more than one reminder.");
         foreach (var appLock in Locks)
             if (string.IsNullOrWhiteSpace(appLock.Name) || appLock.Executables is null
                 || appLock.Executables.Any(p => !Path.IsPathFullyQualified(p) || !p.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)))
