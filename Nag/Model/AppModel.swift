@@ -71,6 +71,7 @@ final class AppModel {
         }
         heartbeatSync = heartbeat
         heartbeat.start()
+        NagShortcuts.updateAppShortcutParameters()
         sync()
     }
 
@@ -90,6 +91,7 @@ final class AppModel {
     /// Applies a change to the stored state, then syncs everything that depends on it.
     func update(_ change: (inout NagState) -> Void) {
         let previousQuietHours = state.settings.syncedQuietHours
+        let previousListTitles = state.lists.map(\.title)
         state = store.update { state in
             change(&state)
             return state
@@ -97,6 +99,10 @@ final class AppModel {
         cloudSync?.reconcile()
         if state.settings.syncedQuietHours != previousQuietHours {
             quietHoursSync?.reconcile()
+        }
+        // Siri phrases such as "Add to my packing list" name lists, so it needs the current titles.
+        if state.lists.map(\.title) != previousListTitles {
+            NagShortcuts.updateAppShortcutParameters()
         }
         sync()
     }
