@@ -146,9 +146,14 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
             if let taskID { await model.snoozeFromNotification(taskID) }
         case NagID.Action.undo:
             if let taskID { await model.undoFromNotification(taskID) }
+        case NagID.Action.tickNext:
+            if let taskID { await model.tickNextFromNotification(taskID) }
         default:
+            model.reload()
             if let profileID {
                 model.showUnlock(profileID)
+            } else if let listID = taskID.flatMap(model.state.task)?.listID {
+                model.openList(listID)
             } else {
                 model.section = .nags
                 mainWindow.show()
