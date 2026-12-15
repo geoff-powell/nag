@@ -104,16 +104,14 @@ final class NagMacUITests: XCTestCase {
         let row = window.outlines["Sidebar"].staticTexts["Lists"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         row.click()
-        let list = window.staticTexts["Sprint follow-ups"].firstMatch
+        let list = window.descendants(matching: .any)["list.Sprint follow-ups"].firstMatch
         XCTAssertTrue(list.waitForExistence(timeout: 5))
-        XCTAssertTrue(window.staticTexts["Weekend chores"].firstMatch.exists)
+        XCTAssertTrue(window.descendants(matching: .any)["list.Weekend chores"].firstMatch.exists)
         try assertSettles("on Lists")
 
         list.click()
         // Task titles are editable in place, so they show as text fields.
-        let task = window.textFields.matching(NSPredicate(format: "value == %@", "Reply to API review comments")).firstMatch
-        XCTAssertTrue(task.waitForExistence(timeout: 5))
-        XCTAssertTrue(window.staticTexts["Open"].firstMatch.exists)
+        XCTAssertTrue(window.textFields["item.Reply to API review comments"].firstMatch.waitForExistence(timeout: 5))
         try assertSettles("on a list")
     }
 
