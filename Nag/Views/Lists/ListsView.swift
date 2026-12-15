@@ -17,7 +17,7 @@ struct ListsView: View {
                             .listRowInsets(EdgeInsets())
                             .listRowBackground(Color.clear)
                     }
-                    .listSectionSpacing(.compact)
+                    .listSectionSpacing(0)
                 }
                 ForEach(lists) { list in
                     NavigationLink(value: list.id) {
@@ -30,6 +30,8 @@ struct ListsView: View {
                     }
                 }
             }
+            // The chips bring their own 16pt above and below.
+            .contentMargins(.top, model.state.tags.isEmpty ? nil : 0, for: .scrollContent)
             .animation(Motion.list, value: lists.map(\.id))
             .overlay {
                 if lists.isEmpty {
@@ -83,7 +85,7 @@ struct TagFilterBar: View {
                 }
             }
             .padding(.horizontal, Space.l)
-            .padding(.vertical, Space.xs)
+            .padding(.vertical, Space.l)
         }
         .sensoryFeedback(.selection, trigger: selection)
     }

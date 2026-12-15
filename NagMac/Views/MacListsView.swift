@@ -168,7 +168,7 @@ struct MacListDetail: View {
             reminderCard(list)
                 .listRowSeparator(.hidden)
 
-            Section("Open (\(open.count))") {
+            Section("Open") {
                 ForEach(open) { item in
                     itemRow(item, in: list)
                 }
@@ -186,7 +186,7 @@ struct MacListDetail: View {
                 }
             }
             if !done.isEmpty {
-                Section("Done (\(done.count)) · newest first") {
+                Section("Done") {
                     ForEach(done) { item in
                         itemRow(item, in: list)
                     }

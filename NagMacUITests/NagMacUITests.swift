@@ -113,7 +113,7 @@ final class NagMacUITests: XCTestCase {
         // Task titles are editable in place, so they show as text fields.
         let task = window.textFields.matching(NSPredicate(format: "value == %@", "Reply to API review comments")).firstMatch
         XCTAssertTrue(task.waitForExistence(timeout: 5))
-        XCTAssertTrue(window.staticTexts["Open (4)"].firstMatch.exists)
+        XCTAssertTrue(window.staticTexts["Open"].firstMatch.exists)
         try assertSettles("on a list")
     }
 

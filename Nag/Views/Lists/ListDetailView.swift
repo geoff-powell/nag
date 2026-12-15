@@ -28,10 +28,12 @@ struct ListDetailView: View {
                     HStack(spacing: Space.xs) {
                         ForEach(list.tagIDs.compactMap(model.state.tag)) { TagPill($0) }
                     }
+                    .padding(.vertical, Space.l)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 0, leading: Space.l, bottom: 0, trailing: Space.l))
                 }
-                .listSectionSpacing(.compact)
+                .listSectionSpacing(0)
+                .environment(\.defaultMinListRowHeight, 0)
             }
 
             Section {
@@ -57,7 +59,7 @@ struct ListDetailView: View {
                         .accessibilityIdentifier("list.addTask")
                 }
             } header: {
-                Text("Open (\(list.openItems.count))")
+                Text("Open")
             }
 
             if !list.doneItems.isEmpty {
@@ -67,11 +69,13 @@ struct ListDetailView: View {
                             .swipeActions { deleteButton(item, list: list) }
                     }
                 } header: {
-                    Text("Done (\(list.doneItems.count)) · newest first")
+                    Text("Done")
                 }
             }
         }
         .listStyle(.insetGrouped)
+        // The tags bring their own 16pt above and below.
+        .contentMargins(.top, list.tagIDs.isEmpty ? nil : 0, for: .scrollContent)
         .animation(Motion.list, value: list.items)
         .navigationTitle(list.title)
         .navigationBarTitleDisplayMode(.inline)
