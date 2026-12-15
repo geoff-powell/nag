@@ -20,6 +20,8 @@ public sealed class MainWindow : Form
     private readonly Label feedback = new() { Dock = DockStyle.Bottom, Height = 34, Padding = new(20, 6, 0, 0), ForeColor = Accent };
     private readonly Dictionary<string, Button> navigation = [];
     private string page = "Nags", filter = "All", signature = "";
+    private Guid? tagFilter, openList, balloonList;
+    private bool focusAddTask;
     private bool exiting;
     private ReminderPanel? nagPanel;
     private readonly UpdateService updates;
@@ -42,7 +44,7 @@ public sealed class MainWindow : Form
         var brand = Label("nag", 32, true); brand.Location = new(20, 24); sidebar.Controls.Add(brand);
         var tagline = Label("A little persistence.", 9); tagline.Location = new(22, 87); sidebar.Controls.Add(tagline);
         int y = 145;
-        foreach (string name in new[] { "Nags", "Locks", "Settings" })
+        foreach (string name in new[] { "Nags", "Lists", "Locks", "Settings" })
         {
             var button = Button(name, () => { page = name; Render(); });
             button.SetBounds(16, y, 142, 44); sidebar.Controls.Add(button); navigation[name] = button; y += 54;
@@ -63,7 +65,8 @@ public sealed class MainWindow : Form
         menu.Items.Add(restartItem);
         menu.Items.Add("Quit Nag", null, (_, _) => Quit());
         tray = new NotifyIcon { Icon = Icon, Text = "Nag · A little persistence", Visible = true, ContextMenuStrip = menu };
-        tray.DoubleClick += (_, _) => Open(); tray.BalloonTipClicked += (_, _) => Open();
+        tray.DoubleClick += (_, _) => Open();
+        tray.BalloonTipClicked += (_, _) => { if (balloonList is { } id && state.Lists.Any(l => l.Id == id)) OpenList(id); else Open(); };
         FormClosing += (_, e) =>
         {
             if (!exiting && e.CloseReason == CloseReason.UserClosing)
@@ -104,7 +107,7 @@ public sealed class MainWindow : Form
     }
     private void RefreshSubtitle()
     {
-        int due = state.Reminders.Count(n => n.Outstanding(DateTimeOffset.UtcNow));
+        int due = state.Nagging(DateTimeOffset.UtcNow).Count();
         subtitle.Text = $"{due} waiting for you · Small steps count. " + (demo ? "Demo · App enforcement disabled" : "");
     }
     private void Render()
@@ -112,14 +115,18 @@ public sealed class MainWindow : Form
         body.SuspendLayout();
         foreach (Control control in body.Controls.Cast<Control>().ToArray()) control.Dispose();
         body.Controls.Clear();
-        foreach (var (name, button) in navigation) button.BackColor = page == name ? Color.FromArgb(225, 219, 203) : Color.Transparent;
+        foreach (var (name, button) in navigation) button.BackColor = page == name || page == "List" && name == "Lists" ? Color.FromArgb(225, 219, 203) : Color.Transparent;
         RefreshSubtitle();
-        if (page == "Nags") RenderNags(); else if (page == "Locks") RenderLocks(); else RenderSettings();
+        if (page == "Nags") RenderNags(); else if (page == "Lists") RenderLists(); else if (page == "List") RenderList();
+        else if (page == "Locks") RenderLocks(); else RenderSettings();
         LayoutBody();
         body.ResumeLayout();
         signature = StateSignature();
         UpdatePanel();
+        if (focusAddTask) { focusAddTask = false; Descendants(body).OfType<TextBox>().FirstOrDefault(t => t.AccessibleName == "New task")?.Focus(); }
     }
+    private static IEnumerable<Control> Descendants(Control root) =>
+        root.Controls.Cast<Control>().SelectMany(c => Descendants(c).Prepend(c));
     private void LayoutBody()
     {
         int width = Math.Max(260, body.ClientSize.Width - 64);
@@ -149,7 +156,7 @@ public sealed class MainWindow : Form
         }
         body.Controls.Add(actions);
         var now = DateTimeOffset.UtcNow;
-        var reminders = state.Reminders.Where(n => filter switch { "Open" => !n.Finished && !n.Archived, "Due" => n.Outstanding(now), "Done" => n.Finished && !n.Archived, _ => true })
+        var reminders = state.Reminders.Where(n => filter switch { "Open" => !n.Finished && !n.Archived, "Due" => n.Outstanding(now) && !state.Suppressed(n), "Done" => n.Finished && !n.Archived, _ => true })
             .OrderBy(n => n.Archived).ThenBy(n => n.Finished).ThenBy(n => n.Due).ToList();
         if (reminders.Count == 0) AddText("A little breathing room.", "Add something you want to follow through on. Nag will keep it in sight until it's done.");
         string? section = null;
@@ -163,8 +170,10 @@ public sealed class MainWindow : Form
             }
             var card = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false,
                 BackColor = Color.White, Padding = new(18), Margin = new(0, 0, 0, 12), BorderStyle = BorderStyle.FixedSingle };
-            var status = Label($"{reminder.Status(now).ToUpperInvariant()}  ·  {reminder.Due:g}  ·  {reminder.Repeat}", 9);
-            status.ForeColor = reminder.Outstanding(now) ? Accent : Color.DimGray; card.Controls.Add(status);
+            var list = state.ListFor(reminder);
+            string progress = list is null ? "" : $"  ·  ☑️ {list.DoneCount}/{list.Total}" + (state.Suppressed(reminder) ? " · list done, quiet" : "");
+            var status = Label($"{reminder.Status(now).ToUpperInvariant()}  ·  {When(reminder)}{progress}", 9);
+            status.ForeColor = reminder.Outstanding(now) && !state.Suppressed(reminder) ? Accent : Color.DimGray; card.Controls.Add(status);
             var title = Label(reminder.Title, 16, true); title.MaximumSize = new(460, 0); title.Margin = new(0, 8, 0, 8); card.Controls.Add(title);
             if (reminder.Notes.Length > 0)
             {
@@ -175,7 +184,7 @@ public sealed class MainWindow : Form
             if (!reminder.Archived && !reminder.Finished)
             {
                 var done = Button("Mark done", () => Complete(reminder.Id), true);
-                done.Enabled = reminder.Repeat == Repeat.Once || reminder.Outstanding(now); controls.Controls.Add(done);
+                done.Enabled = reminder.CanComplete(now); controls.Controls.Add(done);
                 var snooze = Button($"Snooze {reminder.SnoozeMinutes}m ({Math.Max(0, reminder.MaxSnoozes - reminder.SnoozeCount)} left)", () => Snooze(reminder.Id));
                 snooze.Enabled = reminder.Outstanding(now) && !reminder.Snoozed(now) && reminder.SnoozeCount < reminder.MaxSnoozes;
                 controls.Controls.Add(snooze);
@@ -186,6 +195,7 @@ public sealed class MainWindow : Form
                 filter = "All";
                 Change(s => s.Reminders.Single(n => n.Id == reminder.Id).Archived = !reminder.Archived);
             }));
+            if (list is not null) controls.Controls.Add(Button("Open list", () => OpenList(list.Id)));
             controls.Controls.Add(Button("Edit", () => Edit(reminder)));
             controls.Controls.Add(Button("Delete", () =>
             {
@@ -204,23 +214,177 @@ public sealed class MainWindow : Form
     }
     private void Edit(Reminder? reminder)
     {
-        using var editor = new ReminderEditor(reminder);
+        using var editor = new ReminderEditor(reminder, state.Lists);
         if (editor.ShowDialog(this) != DialogResult.OK) return;
         Change(s =>
         {
             var updated = editor.Result!;
-            if (reminder is null) { s.Reminders.Add(updated); return; }
+            Guid? listId = s.Lists.Any(l => l.Id == editor.ListId) ? editor.ListId : null;
+            if (reminder is null) { s.Reminders.Add(updated with { ListId = null }); s.Link(updated.Id, listId); return; }
             var current = s.Reminders.Find(n => n.Id == updated.Id);
             if (current is null) return; // deleted while the editor was open
-            current.Title = updated.Title; current.Notes = updated.Notes; current.Due = updated.Due; current.Repeat = updated.Repeat;
+            s.Link(current.Id, listId);
+            current.Title = updated.Title; current.Notes = updated.Notes; current.Due = updated.Due; current.Repeat = updated.Repeat; current.Window = updated.Window;
             current.IntervalMinutes = updated.IntervalMinutes; current.Escalation = updated.Escalation;
             current.SnoozeMinutes = updated.SnoozeMinutes; current.MaxSnoozes = updated.MaxSnoozes;
             if (editor.ScheduleChanged)
-            { current.SnoozeCount = 0; current.SnoozedUntil = null; current.LastNotified = null; current.Finished = false; }
+            { current.SnoozeCount = 0; current.SnoozedUntil = null; current.LastNotified = null; current.StartedAt = null; current.Finished = false; }
         });
     }
+    internal static string When(Reminder reminder) => reminder.Window?.Describe()
+        ?? (reminder.Repeat == Repeat.Once ? $"{reminder.Due:g}" : $"{reminder.Repeat} · {reminder.Due:t}");
     internal void Complete(Guid id) => Change(s => s.Reminders.Single(n => n.Id == id).Complete(DateTimeOffset.UtcNow));
     internal void Snooze(Guid id) => Change(s => s.Reminders.Single(n => n.Id == id).Snooze(DateTimeOffset.UtcNow));
+
+    internal void OpenList(Guid id) { Open(); openList = id; page = "List"; Render(); }
+    internal void TickNext(Guid listId) => Change(s => s.TickNext(listId, DateTimeOffset.UtcNow));
+    internal static Color TagColor(ListTag tag) => tag.Color switch
+    {
+        "red" => Color.FromArgb(192, 57, 43), "pink" => Color.FromArgb(196, 69, 130), "purple" => Color.FromArgb(128, 78, 170),
+        "yellow" => Color.FromArgb(166, 128, 0), "brown" => Color.FromArgb(138, 94, 60), "teal" => Color.FromArgb(0, 128, 128), _ => Color.Gray
+    };
+    private FlowLayoutPanel TagRow(TaskList list)
+    {
+        var row = Row(); row.Margin = new(0, 4, 0, 4);
+        foreach (var tag in list.TagIds.Select(id => state.Tags.Find(t => t.Id == id)).OfType<ListTag>())
+        {
+            var label = Label($"[{tag.Name}]", 9, true); label.ForeColor = TagColor(tag); row.Controls.Add(label);
+        }
+        return row;
+    }
+    private static Button Small(Button button, string accessibleName)
+    {
+        button.MinimumSize = new(36, 32); button.AccessibleName = accessibleName; return button;
+    }
+    private void RenderLists()
+    {
+        var actions = Row(); actions.Controls.Add(Button("+ New list", () => EditList(null), true)); body.Controls.Add(actions);
+        if (state.Tags.Count > 0)
+        {
+            var chips = Row();
+            var all = Button("All", () => { tagFilter = null; Render(); }); if (tagFilter is null) all.BackColor = Color.FromArgb(239, 230, 208); chips.Controls.Add(all);
+            foreach (var tag in state.Tags.OrderBy(t => t.Name, StringComparer.CurrentCultureIgnoreCase))
+            {
+                var chip = Button(tag.Name, () => { tagFilter = tag.Id; Render(); }); chip.ForeColor = TagColor(tag);
+                if (tagFilter == tag.Id) chip.BackColor = Color.FromArgb(239, 230, 208);
+                chips.Controls.Add(chip);
+            }
+            body.Controls.Add(chips);
+        }
+        if (tagFilter is { } filterId && state.Tags.All(t => t.Id != filterId)) tagFilter = null;
+        var lists = state.ListsTagged(tagFilter).ToList();
+        if (lists.Count == 0) AddText("No lists yet.", "Make a list for things you work through over a few days. Link a nag and it will bring you back to it.");
+        foreach (var list in lists)
+        {
+            var card = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false,
+                BackColor = Color.White, Padding = new(18), Margin = new(0, 0, 0, 12), BorderStyle = BorderStyle.FixedSingle };
+            var title = Label($"{list.Title}    {list.ProgressLabel}", 15, true); title.Margin = new(0, 0, 0, 8); card.Controls.Add(title);
+            card.Controls.Add(new ProgressBar { Maximum = Math.Max(1, list.Total), Value = list.DoneCount, Size = new(300, 8), AccessibleName = $"{list.Title} progress" });
+            if (list.TagIds.Count > 0) card.Controls.Add(TagRow(list));
+            var reminder = state.ReminderFor(list.Id);
+            card.Controls.Add(Label(reminder is null ? "No reminder" : "🔔 " + When(reminder), 9));
+            var controls = Row(); controls.Margin = new(0, 10, 0, 0);
+            controls.Controls.Add(Button("Open list", () => OpenList(list.Id), true));
+            controls.Controls.Add(Button("Edit list", () => EditList(list)));
+            controls.Controls.Add(Button("Delete list", () =>
+            {
+                if (MessageBox.Show(this, $"Delete “{list.Title}”? Its nag stays.", "Nag", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                    Change(s => s.DeleteList(list.Id));
+            }));
+            card.Controls.Add(controls); body.Controls.Add(card);
+        }
+    }
+    private void RenderList()
+    {
+        var list = state.Lists.Find(l => l.Id == openList);
+        if (list is null) { page = "Lists"; RenderLists(); return; }
+        var now = DateTimeOffset.UtcNow;
+        var top = Row(); top.Controls.Add(Button("‹ Lists", () => { page = "Lists"; Render(); })); top.Controls.Add(Button("Edit list", () => EditList(list)));
+        body.Controls.Add(top);
+        body.Controls.Add(Label(list.Title, 18, true));
+        if (list.TagIds.Count > 0) body.Controls.Add(TagRow(list));
+        var reminderCard = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Color.White, Padding = new(14), Margin = new(0, 10, 0, 10) };
+        if (state.ReminderFor(list.Id) is { } reminder)
+        {
+            reminderCard.Controls.Add(Label("🔔 Nags you: " + When(reminder), 10, true));
+            reminderCard.Controls.Add(Label(state.Suppressed(reminder) ? "Quiet while the list is done." : $"Next: {reminder.Due:g}", 9));
+            var buttons = Row(); buttons.Margin = new(0, 8, 0, 0);
+            buttons.Controls.Add(Button("Edit nag", () => Edit(reminder)));
+            buttons.Controls.Add(Button("Unlink nag", () => Change(s => s.UnlinkList(list.Id))));
+            reminderCard.Controls.Add(buttons);
+        }
+        else
+        {
+            reminderCard.Controls.Add(Label("No reminder", 10, true));
+            reminderCard.Controls.Add(Button("Add a reminder", () => EditList(list)));
+        }
+        body.Controls.Add(reminderCard);
+        var open = list.OpenItems.ToList();
+        var openHeading = Label($"OPEN ({open.Count})", 9, true); openHeading.ForeColor = Accent; openHeading.Margin = new(0, 8, 0, 8); body.Controls.Add(openHeading);
+        foreach (var item in open)
+        {
+            var row = Row(); row.Margin = new(0, 0, 0, 2);
+            row.Controls.Add(Small(Button("○", () => Change(s => s.SetItemDone(list.Id, item.Id, true, DateTimeOffset.UtcNow))), "Complete " + item.Title));
+            var title = Label(item.Title, 11); title.Margin = new(4, 8, 12, 0); row.Controls.Add(title);
+            row.Controls.Add(Small(Button("↑", () => Change(s => s.Lists.Single(l => l.Id == list.Id).MoveOpen(item.Id, -1, DateTimeOffset.UtcNow))), "Move up " + item.Title));
+            row.Controls.Add(Small(Button("↓", () => Change(s => s.Lists.Single(l => l.Id == list.Id).MoveOpen(item.Id, 1, DateTimeOffset.UtcNow))), "Move down " + item.Title));
+            row.Controls.Add(Small(Button("✕", () => Change(s => s.Lists.Single(l => l.Id == list.Id).DeleteItem(item.Id, DateTimeOffset.UtcNow))), "Delete " + item.Title));
+            body.Controls.Add(row);
+        }
+        var add = Row(); add.Margin = new(0, 6, 0, 10);
+        var text = new TextBox { Width = 300, MaxLength = 500, AccessibleName = "New task", PlaceholderText = "Add a task" };
+        void AddTask()
+        {
+            if (string.IsNullOrWhiteSpace(text.Text)) return;
+            string title = text.Text;
+            focusAddTask = true;
+            if (!Change(s => s.Lists.Single(l => l.Id == list.Id).AddItem(title, DateTimeOffset.UtcNow))) focusAddTask = false;
+        }
+        text.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; AddTask(); } };
+        add.Controls.Add(text); add.Controls.Add(Button("+ Add task", AddTask)); body.Controls.Add(add);
+        var done = list.DoneItems.ToList();
+        var doneHeading = Label($"DONE ({done.Count}) · NEWEST FIRST", 9, true); doneHeading.ForeColor = Color.DimGray; doneHeading.Margin = new(0, 8, 0, 8); body.Controls.Add(doneHeading);
+        foreach (var item in done)
+        {
+            var row = Row(); row.Margin = new(0, 0, 0, 2);
+            row.Controls.Add(Small(Button("●", () => Change(s => s.SetItemDone(list.Id, item.Id, false, DateTimeOffset.UtcNow))), "Reopen " + item.Title));
+            var title = Label(item.Title, 11); title.ForeColor = Color.DimGray; title.Margin = new(4, 8, 12, 0); row.Controls.Add(title);
+            var when = Label(Completed(item.CompletedAt!.Value.LocalDateTime, now.LocalDateTime), 9); when.ForeColor = Color.DimGray; when.Margin = new(0, 10, 12, 0); row.Controls.Add(when);
+            row.Controls.Add(Small(Button("✕", () => Change(s => s.Lists.Single(l => l.Id == list.Id).DeleteItem(item.Id, DateTimeOffset.UtcNow))), "Delete " + item.Title));
+            body.Controls.Add(row);
+        }
+    }
+    private static string Completed(DateTime when, DateTime now) =>
+        when.Date == now.Date ? "Today" : when.Date == now.Date.AddDays(-1) ? "Yesterday" : (now - when).TotalDays < 7 ? when.ToString("ddd") : when.ToString("MMM d");
+    private void EditList(TaskList? list)
+    {
+        using var editor = new ListEditor(list, state.Tags, state.Reminders.Where(r => !r.Archived).ToList(), list is null ? null : state.ReminderFor(list.Id));
+        if (editor.ShowDialog(this) != DialogResult.OK) return;
+        Guid id = list?.Id ?? Guid.NewGuid();
+        bool saved = Change(s =>
+        {
+            var now = DateTimeOffset.UtcNow;
+            var tagIds = editor.TagIds.Where(t => s.Tags.Any(tag => tag.Id == t)).ToList();
+            foreach (string name in editor.NewTags)
+            {
+                var tag = s.Tags.Find(t => string.Equals(t.Name, name, StringComparison.CurrentCultureIgnoreCase));
+                if (tag is null) { tag = new() { Name = name, ColorName = ListTag.Palette[s.Tags.Count % ListTag.Palette.Length], UpdatedAt = now }; s.Tags.Add(tag); }
+                tagIds.Add(tag.Id);
+            }
+            var target = s.Lists.Find(l => l.Id == id);
+            if (target is null)
+            {
+                if (list is not null) return; // deleted while the editor was open
+                target = new() { Id = id, Title = editor.ListTitle, CreatedAt = now, UpdatedAt = now }; s.Lists.Add(target);
+            }
+            target.Rename(editor.ListTitle, now); target.SetTags(tagIds, now);
+            if (target.StopNagWhenDone != editor.StopWhenDone) { target.StopNagWhenDone = editor.StopWhenDone; target.UpdatedAt = now; }
+            if (editor.NewReminder is { } reminder) { s.Reminders.Add(reminder with { Title = target.Title, ListId = null }); s.Link(reminder.Id, id); }
+            else if (editor.LinkReminder is { } existing && s.Reminders.Any(r => r.Id == existing)) s.Link(existing, id);
+            else s.UnlinkList(id);
+        });
+        if (saved && list is null) OpenList(id);
+    }
 
     private void RenderLocks()
     {
@@ -234,7 +398,7 @@ public sealed class MainWindow : Form
         {
             var row = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new(16), BackColor = Color.White, Margin = new(0, 10, 0, 10) };
             row.Controls.Add(Label(appLock.Name, 16, true));
-            row.Controls.Add(Label(appLock.Active(DateTimeOffset.UtcNow, state.Reminders) ? "ACTIVE" : appLock.Enabled ? "Waiting / temporarily unlocked" : "Off", 9));
+            row.Controls.Add(Label(appLock.Active(DateTimeOffset.UtcNow, state.Nagging(DateTimeOffset.UtcNow)) ? "ACTIVE" : appLock.Enabled ? "Waiting / temporarily unlocked" : "Off", 9));
             foreach (string exe in appLock.Executables) row.Controls.Add(Label(Path.GetFileName(exe), 9));
             row.Controls.Add(Label(appLock.WhileDue ? "Until all due nags are done" : $"Timer ends {appLock.Until?.ToLocalTime():g}", 9));
             var actions = Row();
@@ -258,11 +422,53 @@ public sealed class MainWindow : Form
         var end = new NumericUpDown { Minimum = 0, Maximum = 23, Value = state.Settings.QuietEndHour, Width = 80, AccessibleName = "Quiet hours end" };
         body.Controls.Add(quiet); var row = Row(); row.Controls.Add(Label("From hour (24h)")); row.Controls.Add(start); row.Controls.Add(Label("to")); row.Controls.Add(end); body.Controls.Add(row);
         body.Controls.Add(Button("Save quiet hours", () => Change(s => { s.Settings.QuietEnabled = quiet.Checked; s.Settings.QuietStartHour = (int)start.Value; s.Settings.QuietEndHour = (int)end.Value; })));
+        RenderTags();
         RenderUpdates();
         body.Controls.Add(Button("Enable open at login", () => SetLogin(true)));
         body.Controls.Add(Button("Disable open at login", () => SetLogin(false)));
         AddText("Your data stays here.", store.FilePath + "\nWindows storage is independent of the Apple apps. iCloud, NFC, Screen Time and step-count unlocks are not available in this version.");
         body.Controls.Add(Button("Quit Nag", Quit));
+    }
+    private static ComboBox Colors(string selected, string accessibleName)
+    {
+        var box = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 100, AccessibleName = accessibleName };
+        box.Items.AddRange(ListTag.Palette); box.SelectedItem = ListTag.Palette.Contains(selected) ? selected : "gray"; return box;
+    }
+    private void RenderTags()
+    {
+        body.Controls.Add(Label("Tags", 14, true));
+        var help = Label("Tags group lists. Deleting a tag removes it from lists but keeps the lists.", 9); help.Margin = new(0, 4, 0, 8); body.Controls.Add(help);
+        foreach (var tag in state.Tags.OrderBy(t => t.Name, StringComparer.CurrentCultureIgnoreCase))
+        {
+            var row = Row();
+            var swatch = Label("●", 12); swatch.ForeColor = TagColor(tag); swatch.Margin = new(0, 6, 4, 0); row.Controls.Add(swatch);
+            var name = new TextBox { Text = tag.Name, Width = 160, MaxLength = 50, AccessibleName = "Tag name " + tag.Name };
+            var color = Colors(tag.Color, "Tag color " + tag.Name);
+            int count = state.Lists.Count(l => l.TagIds.Contains(tag.Id));
+            var lists = Label(count == 1 ? "1 list" : $"{count} lists", 9); lists.Margin = new(4, 8, 8, 0);
+            row.Controls.Add(name); row.Controls.Add(color); row.Controls.Add(lists);
+            row.Controls.Add(Button("Save tag", () =>
+            {
+                if (string.IsNullOrWhiteSpace(name.Text)) { feedback.Text = "Give the tag a name."; return; }
+                Change(s => { var t = s.Tags.Single(t => t.Id == tag.Id); t.Name = name.Text.Trim(); t.ColorName = (string)color.SelectedItem!; t.UpdatedAt = DateTimeOffset.UtcNow; });
+            }));
+            row.Controls.Add(Button("Delete tag", () =>
+            {
+                if (MessageBox.Show(this, $"Delete the tag “{tag.Name}”? Lists keep their tasks.", "Nag", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                    Change(s => s.DeleteTag(tag.Id, DateTimeOffset.UtcNow));
+            }));
+            body.Controls.Add(row);
+        }
+        var add = Row();
+        var newName = new TextBox { Width = 160, MaxLength = 50, AccessibleName = "New tag name", PlaceholderText = "New tag" };
+        var newColor = Colors(ListTag.Palette[state.Tags.Count % ListTag.Palette.Length], "New tag color");
+        add.Controls.Add(newName); add.Controls.Add(newColor);
+        add.Controls.Add(Button("+ New tag", () =>
+        {
+            if (string.IsNullOrWhiteSpace(newName.Text)) { feedback.Text = "Give the tag a name."; return; }
+            Change(s => s.Tags.Add(new() { Name = newName.Text.Trim(), ColorName = (string)newColor.SelectedItem!, UpdatedAt = DateTimeOffset.UtcNow }));
+        }));
+        body.Controls.Add(add);
     }
     private void RenderUpdates()
     {
@@ -301,7 +507,7 @@ public sealed class MainWindow : Form
     private void RestartToUpdate()
     {
         if (updates.Ready is null) return;
-        if (!demo && state.Locks.Any(l => l.Active(DateTimeOffset.UtcNow, state.Reminders))
+        if (!demo && state.Locks.Any(l => l.Active(DateTimeOffset.UtcNow, state.Nagging(DateTimeOffset.UtcNow)))
             && MessageBox.Show(this, "Restarting stops active app locks for a few seconds. Restart to update anyway?", "Nag", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         try
         {
@@ -326,21 +532,25 @@ public sealed class MainWindow : Form
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "Could not change open at login"); }
     }
     private string StateSignature() => string.Join('|', state.Reminders.Select(n => n.Id + n.Status(DateTimeOffset.UtcNow)))
-        + string.Join('|', state.Locks.Select(l => l.Active(DateTimeOffset.UtcNow, state.Reminders)));
+        + string.Join('|', state.Locks.Select(l => l.Active(DateTimeOffset.UtcNow, state.Nagging(DateTimeOffset.UtcNow))));
     private void Tick()
     {
         var now = DateTimeOffset.UtcNow;
-        var due = state.Reminders.Where(n => n.ShouldNotify(now, state.Settings)).ToList();
+        var due = state.ToNotify(now).ToList();
         if (due.Count > 0)
         {
             // One grouped notification per tick avoids flooding the Windows notification queue.
-            if (Persist(s => { foreach (var n in s.Reminders.Where(n => due.Any(d => d.Id == n.Id))) n.LastNotified = now; }))
-                tray.ShowBalloonTip(5000, due.Count == 1 ? due[0].Title : $"{due.Count} nags need a small step",
-                    due.Count == 1 ? due[0].Message(now)[..Math.Min(220, due[0].Message(now).Length)] : "Still here. Mark it done when it is.", ToolTipIcon.Info);
+            if (Persist(s => { foreach (var n in s.Reminders.Where(n => due.Any(d => d.Id == n.Id))) n.MarkNotified(now); }))
+            {
+                string message = due.Count == 1 ? state.NotificationBody(due[0], now) : "Still here. Mark it done when it is.";
+                balloonList = due.Count == 1 ? due[0].ListId : null;
+                tray.ShowBalloonTip(5000, due.Count == 1 ? due[0].Title : $"{due.Count} nags need a small step", message[..Math.Min(220, message.Length)], ToolTipIcon.Info);
+            }
         }
         if (signature != StateSignature())
         {
-            if (page == "Settings") { RefreshSubtitle(); signature = StateSignature(); UpdatePanel(); } // keep unsaved settings draft
+            // Keep unsaved settings and a half-typed task.
+            if (page is "Settings" or "List") { RefreshSubtitle(); signature = StateSignature(); UpdatePanel(); }
             else Render();
         }
         else UpdatePanel();
@@ -349,7 +559,7 @@ public sealed class MainWindow : Form
     private void UpdatePanel()
     {
         var now = DateTimeOffset.UtcNow;
-        var due = state.Reminders.Where(n => n.Outstanding(now) && !n.Snoozed(now)).ToList();
+        var due = state.Nagging(now).Where(n => !n.Snoozed(now) && !n.Working(now)).Select(n => (n, state.ListFor(n))).ToList();
         if (due.Count == 0 || state.Settings.IsQuiet(now)) { nagPanel?.Hide(); return; }
         if (nagPanel is null || nagPanel.IsDisposed) nagPanel = new ReminderPanel(this);
         nagPanel.UpdateReminders(due);
@@ -357,7 +567,7 @@ public sealed class MainWindow : Form
     }
     private void EnforceLocks(DateTimeOffset now)
     {
-        var active = state.Locks.Where(l => l.Active(now, state.Reminders)).ToList();
+        var active = state.Locks.Where(l => l.Active(now, state.Nagging(now))).ToList();
         if (active.Count == 0) return;
         IntPtr window = GetForegroundWindow();
         if (window == IntPtr.Zero) return;
@@ -383,7 +593,7 @@ public sealed class MainWindow : Form
         || path.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
     private void Quit()
     {
-        if (!demo && state.Locks.Any(l => l.Active(DateTimeOffset.UtcNow, state.Reminders))
+        if (!demo && state.Locks.Any(l => l.Active(DateTimeOffset.UtcNow, state.Nagging(DateTimeOffset.UtcNow)))
             && MessageBox.Show(this, "Quitting stops active app locks and reminders. Quit anyway?", "Nag", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         Exit();
     }
@@ -413,19 +623,28 @@ internal sealed class ReminderPanel : Form
         var area = Screen.PrimaryScreen!.WorkingArea; Location = new(area.Right - Width - 18, area.Bottom - Height - 18);
         FormClosing += (_, e) => { if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); } };
     }
-    public void UpdateReminders(List<Reminder> reminders)
+    public void UpdateReminders(List<(Reminder Reminder, TaskList? List)> due)
     {
-        string next = string.Join('|', reminders.Select(n => $"{n.Id}\u001f{n.Title}\u001f{n.SnoozeMinutes}\u001f{n.SnoozeCount}\u001f{n.MaxSnoozes}"));
+        var reminders = due.Select(d => d.Reminder).ToList();
+        string next = string.Join('|', due.Select(d => $"{d.Reminder.Id}\u001f{d.Reminder.Title}\u001f{d.Reminder.SnoozeMinutes}\u001f{d.Reminder.SnoozeCount}\u001f{d.Reminder.MaxSnoozes}\u001f{d.List?.ProgressSentence}"));
         if (signature == next) return; signature = next;
         foreach (Control c in contents.Controls.Cast<Control>().ToArray()) c.Dispose(); contents.Controls.Clear();
         contents.Controls.Add(MainWindow.Label($"{reminders.Count} waiting for you", 11, true));
-        foreach (var n in reminders)
+        foreach (var (n, list) in due)
         {
             var label = MainWindow.Label(n.Title, 12, true); label.MaximumSize = new(260, 0); label.Margin = new(0, 14, 0, 6); contents.Controls.Add(label);
+            if (list is not null) { var progress = MainWindow.Label(list.ProgressSentence, 9); progress.MaximumSize = new(260, 0); progress.Margin = new(0, 0, 0, 6); contents.Controls.Add(progress); }
             var row = new FlowLayoutPanel { AutoSize = true, MaximumSize = new(270, 0) };
             row.Controls.Add(MainWindow.Button("Done", () => owner.Complete(n.Id), true));
             var snooze = MainWindow.Button($"Snooze {n.SnoozeMinutes}m", () => owner.Snooze(n.Id)); snooze.Enabled = n.SnoozeCount < n.MaxSnoozes;
-            row.Controls.Add(snooze); contents.Controls.Add(row);
+            row.Controls.Add(snooze);
+            if (list?.NextOpen is { } item)
+            {
+                string title = item.Title.Length > 24 ? item.Title[..24] + "…" : item.Title;
+                row.Controls.Add(MainWindow.Button("Done: " + title, () => owner.TickNext(list.Id)));
+            }
+            if (list is not null) row.Controls.Add(MainWindow.Button("Open list", () => owner.OpenList(list.Id)));
+            contents.Controls.Add(row);
         }
     }
 }

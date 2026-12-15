@@ -106,6 +106,122 @@ Check("snooze is not cut short by a spring-forward change", () =>
     var n = new Reminder { Due = longAgo, SnoozeMinutes = 10 }; n.Snooze(beforeSpringForward);
     Equal(true, n.Snoozed(afterSpringForward)); Equal(false, n.Snoozed(beforeSpringForward.AddMinutes(10)));
 });
+// Task lists and time windows (#81).
+var monday = friday.AddDays(3).Date;
+DateTimeOffset At(DateTime day, int hour, int minute, int second = 0) => day.Date.AddHours(hour).AddMinutes(minute).AddSeconds(second);
+Reminder Windowed(Escalation escalation = Escalation.Steady) =>
+    new() { Title = "Stretch", Due = friday.Date.AddMinutes(570), Repeat = Repeat.Daily, Escalation = escalation, Window = new() };
+Check("window summary counts reminders a day with an inclusive end", () =>
+{
+    var w = new NagWindow();
+    Equal("Every weekday, 9:30 AM–5:00 PM, every 30 minutes. 16 reminders a day, last one at 5:00 PM.", w.Summary());
+    w.IntervalMinutes = 40; Equal(12, w.RemindersPerDay); Equal("4:50 PM", NagWindow.Time(w.LastMinute));
+    w = new() { StartMinute = 600, EndMinute = 605, IntervalMinutes = 10, Weekdays = [DayOfWeek.Saturday, DayOfWeek.Sunday] };
+    Equal("Every weekend, 10:00 AM–10:05 AM, every 10 minutes. 1 reminder a day.", w.Summary());
+    Equal("Every day", new NagWindow { Weekdays = [.. Enum.GetValues<DayOfWeek>()] }.Days());
+    Equal("Every Mon, Wed, Fri", new NagWindow { Weekdays = [DayOfWeek.Friday, DayOfWeek.Monday, DayOfWeek.Wednesday] }.Days());
+});
+Check("a window crossing midnight belongs to the weekday it starts on", () =>
+{
+    var w = new NagWindow { StartMinute = 22 * 60, EndMinute = 2 * 60, Weekdays = [DayOfWeek.Friday] };
+    Equal(friday.Date.AddHours(22), w.InstanceAt(friday.Date.AddDays(1).AddHours(1))?.Start);
+    Equal(true, w.InstanceAt(friday.Date.AddDays(1).AddHours(23)) is null);
+    Equal(true, w.InstanceAt(friday.Date.AddHours(1)) is null); // Thursday's instance isn't selected
+    Equal(friday.Date.AddDays(7).AddHours(22), w.NextStartAfter(friday.Date.AddHours(23)));
+});
+Check("windowed nags only notify inside the window, on the interval", () =>
+{
+    var n = Windowed(); var settings = new Settings();
+    Equal(false, n.ShouldNotify(At(friday, 9, 29), settings)); Equal(true, n.ShouldNotify(At(friday, 9, 30, 1), settings));
+    n.MarkNotified(At(friday, 9, 30, 1)); Equal<DateTimeOffset?>(At(friday, 9, 30), n.LastNotified);
+    Equal(false, n.ShouldNotify(At(friday, 9, 59, 59), settings)); Equal(true, n.ShouldNotify(At(friday, 10, 0, 1), settings));
+    n.LastNotified = At(friday, 16, 30);
+    Equal(true, n.ShouldNotify(At(friday, 17, 0, 2), settings)); Equal(false, n.ShouldNotify(At(friday, 17, 1), settings));
+    Equal(false, n.Outstanding(At(friday, 18, 0))); Equal(false, n.ShouldNotify(At(friday.AddDays(1), 10, 0), settings));
+    Equal(true, n.ShouldNotify(At(monday, 9, 30), settings));
+});
+Check("missed windows keep the nag outstanding with escalation reset to the instance start", () =>
+{
+    var n = Windowed(Escalation.Relentless); n.LastNotified = At(monday, 9, 29);
+    Equal(true, n.Outstanding(At(monday, 9, 30))); Equal(true, n.ShouldNotify(At(monday, 9, 30), new()));
+    Equal(30d, n.NotificationInterval(At(monday, 9, 45))); Equal(15d, n.NotificationInterval(At(monday, 10, 0)));
+    Equal(true, n.Message(At(monday, 9, 31)).Contains("smallest step"));
+});
+Check("quiet hours win inside a window", () =>
+{
+    var n = Windowed(); n.Window = new() { StartMinute = 7 * 60, EndMinute = 9 * 60, Weekdays = [.. Enum.GetValues<DayOfWeek>()] };
+    n.Due = friday.Date.AddHours(7); var settings = new Settings { QuietEnabled = true };
+    Equal(false, n.ShouldNotify(At(friday, 7, 30), settings)); Equal(true, n.ShouldNotify(At(friday, 8, 0), settings));
+});
+Check("done ends the window and resumes at the next one", () =>
+{
+    var n = Windowed(); n.Complete(At(friday, 11, 0));
+    Equal(monday.AddMinutes(570), n.Due); Equal(false, n.Finished); Equal(false, n.Outstanding(At(friday, 12, 0)));
+    Equal(false, n.CanComplete(At(friday, 12, 0))); Equal(true, n.Outstanding(At(monday, 9, 30)));
+    try { n.Complete(At(friday, 12, 0)); throw new Exception("Early completion accepted"); } catch (InvalidOperationException) { }
+});
+Check("invalid windows are rejected", () =>
+{
+    foreach (var w in new NagWindow[] { new() { EndMinute = 570 }, new() { IntervalMinutes = 4 }, new() { IntervalMinutes = 241 }, new() { Weekdays = [] }, new() { StartMinute = 1440 } })
+    {
+        try { (Windowed() with { Window = w }).Validate(); throw new Exception("Accepted " + w); } catch (InvalidDataException) { }
+    }
+});
+TaskList Packing(params string[] titles)
+{
+    var list = new TaskList { Title = "Packing" };
+    foreach (string title in titles) list.AddItem(title, friday);
+    return list;
+}
+Check("list progress, completion and ordering", () =>
+{
+    var list = Packing("A", "B", "C", "D");
+    Equal(false, new TaskList().IsComplete); Equal(null, list.AddItem("  ", friday)); Equal(4, list.Total);
+    list.SetDone(list.Items[1].Id, true, At(friday, 10, 0)); list.SetDone(list.Items[3].Id, true, At(friday, 11, 0));
+    Equal("2 / 4", list.ProgressLabel); Equal("A,C", string.Join(",", list.OpenItems.Select(i => i.Title)));
+    Equal("D,B", string.Join(",", list.DoneItems.Select(i => i.Title)));
+    list.MoveOpen(list.Items[2].Id, -1, At(friday, 12, 0));
+    Equal("C,B,A,D", string.Join(",", list.Items.Select(i => i.Title))); Equal(At(friday, 12, 0), list.UpdatedAt);
+    list.SetDone(list.Items[1].Id, false, friday); Equal("C,B,A", string.Join(",", list.OpenItems.Select(i => i.Title)));
+    foreach (var item in list.Items) list.SetDone(item.Id, true, friday);
+    Equal(true, list.IsComplete); list.DeleteItem(list.Items[0].Id, friday); Equal(3, list.Total);
+});
+Check("linking keeps one nag per list; deleting lists and tags unlinks", () =>
+{
+    var tag = new ListTag { Name = "work" }; var list = Packing("A"); list.SetTags([tag.Id, tag.Id], friday);
+    var a = new Reminder { Title = "A" }; var b = new Reminder { Title = "B" };
+    var state = new State { Reminders = [a, b], Lists = [list], Tags = [tag] };
+    Equal(1, list.TagIds.Count);
+    state.Link(a.Id, list.Id); state.Link(b.Id, list.Id);
+    Equal<Guid?>(null, a.ListId); Equal<Guid?>(list.Id, b.ListId); Equal(b, state.ReminderFor(list.Id)); state.Validate();
+    Equal(1, state.ListsTagged(tag.Id).Count()); state.DeleteTag(tag.Id, friday);
+    Equal(0, state.Tags.Count); Equal(0, list.TagIds.Count); Equal(0, state.ListsTagged(tag.Id).Count());
+    state.DeleteList(list.Id); Equal<Guid?>(null, b.ListId); Equal(2, state.Reminders.Count);
+    a.ListId = b.ListId = Guid.NewGuid();
+    try { state.Validate(); throw new Exception("Double link accepted"); } catch (InvalidDataException) { }
+});
+Check("ticking a task starts the linked nag for one quiet interval", () =>
+{
+    var list = Packing("A", "B", "C"); var n = new Reminder { Title = "Pack", Due = friday, ListId = list.Id, Escalation = Escalation.Relentless };
+    var state = new State { Reminders = [n], Lists = [list] };
+    state.TickNext(list.Id, friday.AddHours(2));
+    Equal(true, list.Items[0].Done); Equal<DateTimeOffset?>(friday.AddHours(2), n.StartedAt); Equal("Started", n.Status(friday.AddHours(2)));
+    Equal(false, n.ShouldNotify(friday.AddHours(2).AddMinutes(14), new())); Equal(true, n.ShouldNotify(friday.AddHours(2).AddMinutes(15), new()));
+    Equal("1 of 3 done. Next: B", state.NotificationBody(n, friday.AddMinutes(5)));
+    Equal(true, state.NotificationBody(n, friday.AddHours(2)).StartsWith("1 of 3 done. Next: B\n"));
+    n.Complete(friday.AddHours(3)); Equal<DateTimeOffset?>(null, n.StartedAt);
+});
+Check("a finished list stops its nag until something is open again", () =>
+{
+    var list = Packing("A"); var n = new Reminder { Title = "Pack", Due = friday, ListId = list.Id };
+    var state = new State { Reminders = [n], Lists = [list] }; var appLock = new AppLock { Enabled = true };
+    state.SetItemDone(list.Id, list.Items[0].Id, true, friday);
+    Equal("1 of 1 done.", state.NotificationBody(n, friday));
+    Equal(true, state.Suppressed(n)); Equal(0, state.ToNotify(friday.AddHours(1)).Count()); Equal(false, appLock.Active(friday, state.Nagging(friday)));
+    list.AddItem("B", friday); Equal(false, state.Suppressed(n)); Equal(1, state.ToNotify(friday.AddHours(1)).Count());
+    list.DeleteItem(list.Items[1].Id, friday); list.StopNagWhenDone = false; Equal(false, state.Suppressed(n));
+    Equal(true, appLock.Active(friday, state.Nagging(friday)));
+});
 string directory = Path.Combine(Path.GetTempPath(), "nag-tests-" + Guid.NewGuid());
 try
 {
@@ -171,6 +287,30 @@ try
         File.WriteAllText(store.FilePath, "{}");
         try { store.Load(); throw new Exception("Incomplete store accepted"); } catch (System.Text.Json.JsonException) { }
         Equal(backup, File.ReadAllText(store.FilePath + ".bak"));
+    });
+    Check("stores from before lists and windows still load", () =>
+    {
+        File.WriteAllText(store.FilePath, """
+            {"Version":1,"Reminders":[{"Id":"5b0d7c3e-7f43-4c55-9a52-3c2f8f1f0a11","Title":"Old","Notes":"","Due":"2026-10-30T09:00:00","Repeat":"Daily",
+            "IntervalMinutes":15,"Escalation":"Gentle","SnoozeMinutes":10,"MaxSnoozes":3,"SnoozeCount":0,"SnoozedUntil":null,"LastNotified":null,"Finished":false}],
+            "Locks":[],"Settings":{"QuietEnabled":false,"QuietStartHour":22,"QuietEndHour":8}}
+            """);
+        var loaded = store.Load();
+        Equal(0, loaded.Lists.Count); Equal(0, loaded.Tags.Count); Equal<Guid?>(null, loaded.Reminders[0].ListId);
+        Equal(true, loaded.Reminders[0].Window is null); Equal(false, loaded.Suppressed(loaded.Reminders[0]));
+    });
+    Check("lists, tags and windows round-trip", () =>
+    {
+        var tag = new ListTag { Name = "work", ColorName = "teal" }; var list = Packing("A", "B"); list.TagIds = [tag.Id];
+        list.SetDone(list.Items[0].Id, true, friday);
+        var state = new State { Reminders = [Windowed() with { ListId = list.Id }], Lists = [list], Tags = [tag] }; store.Save(state);
+        var loaded = store.Load();
+        Equal(new NagWindow().Summary(), loaded.Reminders[0].Window!.Summary()); Equal("1 / 2", loaded.Lists[0].ProgressLabel);
+        Equal("teal", loaded.Tags[0].Color); Equal(list.Id, loaded.ListFor(loaded.Reminders[0])!.Id);
+        Equal("gray", new ListTag { ColorName = "orange" }.Color);
+        string json = File.ReadAllText(store.FilePath);
+        Equal(false, json.Contains("\"DoneCount\"") || json.Contains("\"Duration\"") || json.Contains("\"BaseInterval\""));
+        try { store.Change(loaded, s => s.Lists[0].Title = " "); throw new Exception("Blank list title accepted"); } catch (InvalidDataException) { }
     });
 }
 finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
