@@ -203,7 +203,7 @@ public enum LockMaintenance {
         calendar: Calendar,
         tolerance: TimeInterval = 0
     ) -> [LockProfile] {
-        let nagsDue = state.tasks.contains { $0.isOutstanding(at: now) }
+        let nagsDue = state.dueCount(at: now, calendar: calendar) > 0
         var autoUnlocked: [LockProfile] = []
 
         // Forget locks deleted while a Focus was asking for them.

@@ -193,9 +193,10 @@ final class MacModel {
                 quietHours: state.settings.quietHours,
                 focusFilter: state.settings.focusFilter,
                 tone: state.settings.nagTone,
+                lists: state.lists,
                 now: now
             )
-            await NotificationSync.apply(plan, tasks: state.tasks, now: now)
+            await NotificationSync.apply(plan, tasks: state.activeTasks, now: now)
         }
     }
 
