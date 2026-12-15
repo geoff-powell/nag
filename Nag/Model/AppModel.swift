@@ -24,8 +24,8 @@ final class AppModel {
     @ObservationIgnored private var quietHoursSync: QuietHoursSync?
     @ObservationIgnored private var heartbeatSync: DeviceHeartbeatSync?
     @ObservationIgnored private var syncTask: Task<Void, Never>?
-    /// UI tests: no iCloud, and no shields, DeviceActivity schedules or notifications. On a real
-    /// iPhone those are shared with the user's real Nag, so a test run must not touch them.
+    /// UI and snapshot tests: no iCloud, no permission checks, and no shields, DeviceActivity schedules or
+    /// notifications. On a real iPhone those are shared with the user's real Nag, so a test run must not touch them.
     @ObservationIgnored private let isolated: Bool
     @ObservationIgnored private var celebrationCount = 0
     @ObservationIgnored private let celebrationSeed = UInt64.random(in: .min ... .max)
@@ -34,7 +34,7 @@ final class AppModel {
         self.store = store
         self.isolated = isolated
         self.state = store.load()
-        self.screenTimeStatus = AuthorizationCenter.shared.authorizationStatus
+        self.screenTimeStatus = isolated ? .notDetermined : AuthorizationCenter.shared.authorizationStatus
     }
 
     func start() {
@@ -122,8 +122,8 @@ final class AppModel {
 
     // MARK: - Nags
 
-    var outstandingCount: Int {
-        state.dueCount(at: .now, calendar: calendar)
+    func outstandingCount(at now: Date) -> Int {
+        state.dueCount(at: now, calendar: calendar)
     }
 
     /// The key a nag must be scanned with, if it has one that still exists.
@@ -527,6 +527,7 @@ final class AppModel {
     // MARK: - Permissions
 
     func refreshPermissions() async {
+        guard !isolated else { return }
         notificationStatus = await NotificationSync.authorizationStatus()
         screenTimeStatus = AuthorizationCenter.shared.authorizationStatus
         let approved = screenTimeStatus == .approved

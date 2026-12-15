@@ -146,6 +146,7 @@ private struct MacListRow: View {
 struct MacListDetail: View {
     let listID: UUID
     @Environment(MacModel.self) private var model
+    @Environment(\.fixedNow) private var fixedNow
     @State private var newItem = ""
     @State private var editingList: MacListEditorItem?
     @State private var editingNag: MacTaskEditorItem?
@@ -255,10 +256,12 @@ struct MacListDetail: View {
 
     private func nagStatus(_ nag: NagTask, list: TaskList) -> String {
         if model.state.isSuppressed(nag) { return "Quiet while everything is done" }
-        if nag.isOutstanding(at: .now) { return "Due now" }
+        if nag.isOutstanding(at: now) { return "Due now" }
         if nag.isFinished { return "Done" }
-        return "Next: \(nag.startAt.formatted(.relative(presentation: .named)))"
+        return "Next: \(nag.startAt.relative(to: now))"
     }
+
+    private var now: Date { fixedNow ?? .now }
 
     private func itemRow(_ item: TaskItem, in list: TaskList) -> some View {
         HStack(spacing: Space.m) {
@@ -275,7 +278,7 @@ struct MacListDetail: View {
             MacItemTitle(item: item, listID: listID)
             Spacer()
             if let completedAt = item.completedAt {
-                Text(Self.completedLabel(completedAt))
+                Text(Self.completedLabel(completedAt, now: now))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -296,8 +299,10 @@ struct MacListDetail: View {
 
     /// "Today", "Yesterday", "Mon", or a date for anything older than a week.
     static func completedLabel(_ date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
-        if calendar.isDateInToday(date) { return "Today" }
-        if calendar.isDateInYesterday(date) { return "Yesterday" }
+        if calendar.isDate(date, inSameDayAs: now) { return "Today" }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
+            return "Yesterday"
+        }
         if now.timeIntervalSince(date) < 6 * 86_400 { return date.formatted(.dateTime.weekday(.abbreviated)) }
         return date.formatted(.dateTime.month(.abbreviated).day())
     }

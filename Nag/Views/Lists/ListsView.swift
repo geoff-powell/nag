@@ -161,10 +161,10 @@ enum NagReminderLabel {
     }
 
     /// "Nags you daily at 9:00 AM".
-    static func sentence(_ task: NagTask, calendar: Calendar) -> String {
+    static func sentence(_ task: NagTask, now: Date, calendar: Calendar) -> String {
         let time = task.startAt.formatted(date: .omitted, time: .shortened)
         return switch task.repeatRule {
-        case .never: "Nags you \(task.startAt.formatted(.relative(presentation: .named)))"
+        case .never: "Nags you \(task.startAt.relative(to: now))"
         case .daily: "Nags you daily at \(time)"
         case .weekdays: "Nags you on weekdays at \(time)"
         case .weekly: "Nags you every \(task.startAt.formatted(.dateTime.weekday(.wide))) at \(time)"
