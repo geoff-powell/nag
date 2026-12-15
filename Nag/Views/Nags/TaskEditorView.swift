@@ -106,13 +106,16 @@ struct TaskEditorView: View {
                 }
 
                 if isCustom {
-                    timesSection
+                    CustomScheduleSections(task: $task)
                 }
 
                 Section {
-                    Picker("Nag every", selection: $task.style.intervalMinutes) {
-                        ForEach(NagStyleChoices.minutes(NagStyleChoices.intervals, including: task.style.intervalMinutes), id: \.self) {
-                            Text(NagFormat.minutes($0)).tag($0)
+                    // A window sets its own pace.
+                    if task.activeWindow == nil {
+                        Picker("Nag every", selection: $task.style.intervalMinutes) {
+                            ForEach(NagStyleChoices.minutes(NagStyleChoices.intervals, including: task.style.intervalMinutes), id: \.self) {
+                                Text(NagFormat.minutes($0)).tag($0)
+                            }
                         }
                     }
                     Picker("Escalation", selection: $task.style.escalation) {
@@ -137,6 +140,9 @@ struct TaskEditorView: View {
                     Text("Snoozed nags still count as due for locks.")
                 }
 
+                if !model.state.lists.isEmpty {
+                    listSection
+                }
                 Section {
                     DisclosureGroup("More options", isExpanded: $showMore.animation(Motion.quick)) {
                         Picker("Snooze for", selection: $task.style.snoozeMinutes) {
@@ -231,50 +237,43 @@ struct TaskEditorView: View {
         )
     }
 
-    private var timesSection: some View {
+    @ViewBuilder
+    private var listSection: some View {
         Section {
-            ForEach($task.times) { $time in
-                VStack(alignment: .leading, spacing: Space.s) {
-                    DatePicker("Time", selection: minuteBinding($time.minute), displayedComponents: .hourAndMinute)
-                    WeekdayPicker(selection: $time.weekdays)
+            Picker(selection: listBinding) {
+                Text("None").tag(UUID?.none)
+                ForEach(model.state.lists) { list in
+                    Text(list.title).tag(UUID?.some(list.id))
                 }
-                .padding(.vertical, Space.xs)
+            } label: {
+                Label("List", systemImage: "checklist")
             }
-            .onDelete { offsets in
-                withAnimation(Motion.list) { task.times.remove(atOffsets: offsets) }
-            }
-            Button("Add time", systemImage: "plus") {
-                withAnimation(Motion.list) {
-                    task.times.append(NagTime(minute: task.times.last.map { ($0.minute + 60) % 1440 } ?? 9 * 60))
-                }
+            .accessibilityIdentifier("editor.list")
+            if let list = task.listID.flatMap(model.state.list) {
+                LabeledContent("Progress", value: "\(list.doneCount) of \(list.totalCount) done")
             }
         } header: {
-            Text("Times")
+            Text("List")
         } footer: {
-            Group {
-                if !task.hasValidSchedule {
-                    Text("Add at least one time, and pick at least one day for each.")
-                        .foregroundStyle(.red)
-                } else {
-                    Text("Nags at each time on its days. Swipe a time to remove it.")
-                }
+            if let list = task.listID.flatMap(model.state.list),
+               let other = model.state.linkedTask(forList: list.id), other.id != task.id {
+                Text("\(list.title) is linked to \(other.title). Saving moves it to this nag.")
+            } else if task.listID != nil {
+                Text("Notifications show the list's progress and can tick off the next task.")
             }
-            .animation(Motion.quick, value: task.hasValidSchedule)
         }
+    }
+
+    private var listBinding: Binding<UUID?> {
+        Binding(
+            get: { task.listID.flatMap { model.state.list($0) == nil ? nil : $0 } },
+            set: { task.listID = $0 }
+        )
     }
 
     private func minuteOfDay(_ date: Date) -> Int {
         let parts = model.calendar.dateComponents([.hour, .minute], from: date)
         return (parts.hour ?? 9) * 60 + (parts.minute ?? 0)
-    }
-
-    private func minuteBinding(_ minute: Binding<Int>) -> Binding<Date> {
-        Binding(
-            get: {
-                model.calendar.date(bySettingHour: minute.wrappedValue / 60, minute: minute.wrappedValue % 60, second: 0, of: .now) ?? .now
-            },
-            set: { minute.wrappedValue = minuteOfDay($0) }
-        )
     }
 
     private func save() {
