@@ -21,6 +21,7 @@ struct IncomingDraft: Identifiable {
 final class MacModel {
     enum Section: Hashable {
         case nags
+        case lists
         case locks
         case review
         case settings
@@ -33,6 +34,10 @@ final class MacModel {
     /// When the last tick ran. Views that only need to refresh at tick rate, like the menu bar label, read it.
     private(set) var lastTick = Date.now
     var section: Section = .nags
+    /// The list open in the Lists section, if any.
+    var listPath: [UUID] = []
+    /// The tag the Lists section and the menu bar are filtered by. `nil` shows every list.
+    var listTagFilter: UUID?
     var unlockRequest: PresentedID?
     /// A nag from a link, shown in the editor.
     var incoming: IncomingDraft?
@@ -153,6 +158,8 @@ final class MacModel {
         let latest = store.load()
         guard latest != state else { return }
         let nagsChanged = latest.tasks != state.tasks
+            || latest.lists != state.lists
+            || latest.tags != state.tags
             || latest.settings.focusFilter != state.settings.focusFilter
         state = latest
         onChange?()
@@ -227,7 +234,7 @@ final class MacModel {
     // MARK: - Nags
 
     func dueCount(at now: Date) -> Int {
-        state.tasks.filter { $0.isOutstanding(at: now) }.count
+        state.dueCount(at: now, calendar: calendar)
     }
 
     /// Keys live on the iPhone, so nags that need a scan can only be finished there.
@@ -235,8 +242,13 @@ final class MacModel {
         task.proof.keyID != nil
     }
 
+    /// Saves the nag and its list link. Another nag on the same list is unlinked.
     func saveTask(_ task: NagTask) {
-        update { $0.save(task, now: .now) }
+        update { state in
+            let saved = state.save(task, now: .now)
+            let listID = saved.listID.flatMap { state.list($0)?.id }
+            state.link(taskID: saved.id, toList: listID, at: .now)
+        }
     }
 
     /// Adds a nag from Shortcuts or Siri, or updates the one made earlier from the same source item.
@@ -359,6 +371,17 @@ final class MacModel {
         await waitForNotificationSync()
     }
 
+    /// Ticks off the next task on the nag's list, from the notification's action.
+    func tickNextFromNotification(_ taskID: UUID) async {
+        // Fails quietly when the list is gone or already done; the re-plan below tidies up.
+        _ = try? NagActions.tickNextItem(taskID: taskID, store: store)
+        reload()
+        cloudSync?.reconcile()
+        tick()
+        syncNotifications()
+        await waitForNotificationSync()
+    }
+
     /// What got done on this device, for the weekly review. Read on demand: it isn't part of `state`.
     func loadHistory() -> CompletionHistory {
         store.loadHistory()
@@ -376,6 +399,99 @@ final class MacModel {
         update { state in
             guard let index = state.tasks.firstIndex(where: { $0.id == id }) else { return }
             change(&state.tasks[index])
+        }
+    }
+
+    // MARK: - Lists
+
+    /// Lists matching the tag filter, by title.
+    var filteredLists: [TaskList] {
+        let tag = listTagFilter.flatMap { id in state.tags.contains { $0.id == id } ? id : nil }
+        return state.lists(taggedWith: tag)
+            .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+    }
+
+    func openList(_ id: UUID) {
+        guard state.list(id) != nil else { return show(.lists) }
+        listPath = [id]
+        show(.lists)
+    }
+
+    /// Creates or updates a list's own settings, and its reminder. Items are left alone, so ticks made
+    /// elsewhere while the editor was open aren't lost. `reminder == nil` unlinks the list's nag.
+    func saveList(
+        id: UUID,
+        title: String,
+        tagIDs: [UUID],
+        stopNagWhenDone: Bool,
+        newTags: [ListTag],
+        reminder: NagTask?
+    ) {
+        let now = Date.now
+        let calendar = calendar
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        update { state in
+            for tag in newTags { state.upsertTag(tag) }
+            var list = state.list(id) ?? TaskList(id: id, title: title, now: now)
+            if list.title != title || list.stopNagWhenDone != stopNagWhenDone {
+                list.title = title
+                list.stopNagWhenDone = stopNagWhenDone
+                list.updatedAt = now
+            }
+            list.setTags(tagIDs.filter { tagID in state.tags.contains { $0.id == tagID } }, now: now)
+            state.upsertList(list)
+            if var nag = reminder {
+                nag.alignStartToSchedule(previous: state.task(nag.id), now: now, calendar: calendar)
+                let saved = state.save(nag, now: now)
+                state.link(taskID: saved.id, toList: id, at: now)
+            } else {
+                state.unlinkList(id, at: now)
+            }
+        }
+    }
+
+    func deleteList(_ id: UUID) {
+        listPath.removeAll { $0 == id }
+        update { $0.deleteList(id, at: .now) }
+    }
+
+    func addItem(_ title: String, toList id: UUID) {
+        mutateList(id) { _ = $0.addItem(title, now: .now) }
+    }
+
+    func setItem(_ itemID: UUID, inList listID: UUID, done: Bool) {
+        update { $0.setItem(itemID, inList: listID, done: done, at: .now) }
+    }
+
+    func renameItem(_ itemID: UUID, inList listID: UUID, to title: String) {
+        mutateList(listID) { $0.renameItem(itemID, to: title, now: .now) }
+    }
+
+    func deleteItem(_ itemID: UUID, inList listID: UUID) {
+        mutateList(listID) { $0.deleteItem(itemID, now: .now) }
+    }
+
+    func moveOpenItems(inList listID: UUID, from source: IndexSet, to destination: Int) {
+        mutateList(listID) { $0.moveOpenItems(fromOffsets: source, toOffset: destination, now: .now) }
+    }
+
+    func saveTag(_ tag: ListTag) {
+        var tag = tag
+        tag.name = tag.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !tag.name.isEmpty, state.tags.first(where: { $0.id == tag.id }) != tag else { return }
+        tag.updatedAt = .now
+        update { $0.upsertTag(tag) }
+    }
+
+    func deleteTag(_ id: UUID) {
+        if listTagFilter == id { listTagFilter = nil }
+        update { $0.deleteTag(id, at: .now) }
+    }
+
+    private func mutateList(_ id: UUID, _ change: (inout TaskList) -> Void) {
+        update { state in
+            guard let index = state.lists.firstIndex(where: { $0.id == id }) else { return }
+            change(&state.lists[index])
         }
     }
 

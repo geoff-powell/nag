@@ -9,7 +9,7 @@ struct MacNagsView: View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
             // The tick's date can be up to 30s old when a change re-renders the list.
             let now = max(context.date, .now)
-            let groups = MacNagGroups(tasks: model.state.tasks, now: now, calendar: model.calendar)
+            let groups = MacNagGroups(state: model.state, now: now, calendar: model.calendar)
             List {
                 section("Now", groups.now, now: now)
                 section("Coming up", groups.later, now: now)
@@ -169,6 +169,11 @@ private struct MacNagRow: View {
     }
 
     private var status: String {
+        let progress = model.state.linkedList(for: task).map { " · ☑️ \($0.doneCount)/\($0.totalCount)" } ?? ""
+        return baseStatus + progress
+    }
+
+    private var baseStatus: String {
         if task.isArchived { return "Archived" }
         if task.isFinished, let at = task.completedAt { return "Done \(at.formatted(.relative(presentation: .named)))" }
         if task.isSnoozed(at: now), let until = task.snoozedUntil {
@@ -196,6 +201,8 @@ struct MacTaskEditor: View {
     @State private var task: NagTask
     @State private var startNow: Bool
     @State private var showMore = false
+    @State private var useWindow: Bool
+    @State private var window: NagWindow
 
     init(task: NagTask?) {
         self.init(task: task ?? NagTask(title: ""), original: task, startNow: task == nil)
@@ -209,8 +216,17 @@ struct MacTaskEditor: View {
     private init(task: NagTask, original: NagTask?, startNow: Bool) {
         isNew = original == nil
         self.original = original
+        _useWindow = State(initialValue: task.activeWindow != nil)
+        _window = State(initialValue: task.window ?? NagWindow(weekdays: task.times.first?.weekdays ?? [2, 3, 4, 5, 6]))
+        // The window lives in `window` while editing and goes back on the nag when it's saved.
+        var task = task
+        task.window = nil
         _task = State(initialValue: task)
         _startNow = State(initialValue: startNow)
+    }
+
+    private var scheduleIsValid: Bool {
+        isCustom && useWindow ? window.isValid : task.hasValidSchedule
     }
 
     private var isCustom: Bool { task.repeatRule == .custom }
@@ -277,6 +293,7 @@ struct MacTaskEditor: View {
                 if isCustom {
                     timesSection
                 }
+                listSection
                 Section {
                     Picker("Nag every", selection: $task.style.intervalMinutes) {
                         ForEach(NagStyleChoices.minutes(NagStyleChoices.intervals, including: task.style.intervalMinutes), id: \.self) {
@@ -342,12 +359,13 @@ struct MacTaskEditor: View {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save") {
                     if isNew && startNow && !isCustom { task.startAt = .now }
+                    task.setWindow(isCustom && useWindow ? window : nil)
                     task.alignStartToSchedule(previous: original, now: .now, calendar: model.calendar)
                     model.saveTask(task)
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(task.title.trimmingCharacters(in: .whitespaces).isEmpty || !task.hasValidSchedule)
+                .disabled(task.title.trimmingCharacters(in: .whitespaces).isEmpty || !scheduleIsValid)
             }
             .padding()
         }
@@ -361,6 +379,97 @@ struct MacTaskEditor: View {
 
     private var timesSection: some View {
         Section {
+            Picker("When", selection: $useWindow) {
+                Text("At set times").tag(false)
+                Text("During a time window").tag(true)
+            }
+            .pickerStyle(.radioGroup)
+            if useWindow {
+                windowRows
+            } else {
+                setTimeRows
+            }
+        } header: {
+            Text("Times")
+        } footer: {
+            if useWindow {
+                Text(window.summary(calendar: model.calendar))
+                    .foregroundStyle(window.isValid ? Color.secondary : Color.red)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var windowRows: some View {
+        HStack {
+            Text("Days")
+            Spacer()
+            ForEach(1...7, id: \.self) { day in
+                Toggle(model.calendar.veryShortWeekdaySymbols[day - 1], isOn: Binding(
+                    get: { window.weekdays.contains(day) },
+                    set: { on in
+                        if on { window.weekdays.insert(day) } else { window.weekdays.remove(day) }
+                    }
+                ))
+                .toggleStyle(.button)
+                .help(model.calendar.weekdaySymbols[day - 1])
+            }
+        }
+        HStack {
+            Spacer()
+            Button("Weekdays") { window.weekdays = [2, 3, 4, 5, 6] }
+            Button("Every day") { window.weekdays = Set(1...7) }
+            Button("Weekends") { window.weekdays = [1, 7] }
+        }
+        .buttonStyle(.link)
+        .controlSize(.small)
+        DatePicker("From", selection: minuteBinding($window.startMinute), displayedComponents: .hourAndMinute)
+        DatePicker("To", selection: minuteBinding($window.endMinute), displayedComponents: .hourAndMinute)
+        Picker("Every", selection: $window.intervalMinutes) {
+            ForEach(Self.windowIntervals(including: window.intervalMinutes), id: \.self) {
+                Text(NagFormat.minutes($0)).tag($0)
+            }
+        }
+    }
+
+    private static func windowIntervals(including current: Int) -> [Int] {
+        let base = [5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240].filter(NagWindow.intervalRange.contains)
+        return base.contains(current) ? base : (base + [current]).sorted()
+    }
+
+    @ViewBuilder
+    private var listSection: some View {
+        let lists = model.state.lists.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        if !lists.isEmpty || task.listID != nil {
+            Section {
+                HStack {
+                    Picker("List", selection: $task.listID) {
+                        Text("None").tag(UUID?.none)
+                        ForEach(lists) { list in
+                            Text("☑️ \(list.title)  \(list.progressLabel)").tag(UUID?.some(list.id))
+                        }
+                    }
+                    if let listID = task.listID, model.state.list(listID) != nil {
+                        Button("Show list") {
+                            dismiss()
+                            model.openList(listID)
+                        }
+                    }
+                }
+            } footer: {
+                if let list = task.listID.flatMap(model.state.list) {
+                    Text(list.stopNagWhenDone
+                        ? "Notifications show the list's progress. This nag stays quiet while everything on it is done."
+                        : "Notifications show the list's progress and can tick off the next task.")
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var setTimeRows: some View {
+        Group {
             ForEach($task.times) { $time in
                 HStack {
                     DatePicker("Time", selection: minuteBinding($time.minute), displayedComponents: .hourAndMinute)
@@ -389,8 +498,6 @@ struct MacTaskEditor: View {
             if !task.hasValidSchedule {
                 Text("Add at least one time, and pick at least one day for each.").foregroundStyle(.red)
             }
-        } header: {
-            Text("Times")
         }
     }
 

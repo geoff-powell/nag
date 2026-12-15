@@ -32,11 +32,11 @@ final class NagPanelController {
         let focus = state.settings.focusFilter
         let visible = state.tasks
             .filter { task in
-                (task.isNagging(at: now) && focus.allows(task.style)) || (task.canUndoCompletion(at: now)
+                (task.isNagging(at: now) && state.isDue(task, at: now, calendar: model.calendar) && focus.allows(task.style)) || (task.canUndoCompletion(at: now)
                     && task.completionUndo.map { now.timeIntervalSince($0.completedAtMoment) < NagUndo.toastDuration } == true)
             }
             .sorted { $0.startAt < $1.startAt }
-        let naggingCount = visible.filter { $0.isNagging(at: now) }.count
+        let naggingCount = visible.filter { $0.isNagging(at: now) && state.isDue($0, at: now, calendar: model.calendar) }.count
 
         guard Self.isEnabled, !visible.isEmpty, !state.settings.isQuietHoursActive(at: now, calendar: model.calendar) else {
             panel.orderOut(nil)
