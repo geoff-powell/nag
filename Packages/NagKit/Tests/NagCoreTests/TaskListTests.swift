@@ -457,3 +457,50 @@ import Testing
         #expect(ListMerge.merge(synced, SyncedLists(), now: now).deletedLists.isEmpty)
     }
 }
+
+@Suite struct ListLookupTests {
+    @Test func findsListsByIDExactTitleOrUniquePart() throws {
+        let work = TaskList(title: "Work errands"), home = TaskList(title: "Home errands"), work2 = TaskList(title: "Work")
+        let state = NagState(lists: [work, home, work2])
+        #expect(try state.findList(work.id.uuidString).get().id == work.id)
+        #expect(try state.findList("work").get().id == work2.id)
+        #expect(try state.findList("home").get().id == home.id)
+        #expect(state.findList("errands") == .failure(.ambiguous(["Work errands", "Home errands"])))
+        #expect(state.findList("garden") == .failure(.noMatch))
+        #expect(state.findList("  ") == .failure(.noMatch))
+    }
+
+    @Test func findItemPrefersOpenOrDoneTasks() throws {
+        var list = TaskList(title: "L")
+        let first = list.addItem("Bins", now: Fixture.date(28, 9))!
+        let second = list.addItem("Bins", now: Fixture.date(28, 9))!
+        list.setItem(first.id, done: true, now: Fixture.date(28, 10))
+        #expect(try list.findItem("bins", done: false).get().id == second.id)
+        #expect(try list.findItem("bins", done: true).get().id == first.id)
+        #expect(list.findItem("bins") == .failure(.ambiguous(["Bins", "Bins"])))
+    }
+
+    @Test func tagNamedCreatesOnce() {
+        var state = NagState()
+        let a = state.tag(named: "Work", creatingAt: Fixture.date(28, 9))
+        let b = state.tag(named: " work ", creatingAt: Fixture.date(28, 9))
+        #expect(a?.id == b?.id)
+        #expect(state.tags.count == 1)
+        #expect(state.tag(named: "", creatingAt: Fixture.date(28, 9)) == nil)
+    }
+
+    @Test func actionsAddAndTickThroughTheStore() throws {
+        let store = SharedStore(directory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        let list = TaskList(title: "L")
+        store.update { $0.lists = [list] }
+        let saved = try NagActions.addListItems(["A", "B"], listID: list.id, store: store, now: Fixture.date(28, 9))
+        #expect(saved.items.map(\.title) == ["A", "B"])
+        let ticked = try NagActions.setListItem(nil, listID: list.id, store: store, now: Fixture.date(28, 10))
+        #expect(ticked.title == "A")
+        let back = try NagActions.setListItem(ticked.id, listID: list.id, done: false, store: store, now: Fixture.date(28, 11))
+        #expect(!back.isDone)
+        #expect(throws: NagActions.Failure.noSuchTask) { try NagActions.setListItem(UUID(), listID: list.id, store: store) }
+        #expect(throws: NagActions.Failure.noTaskTitle) { try NagActions.addListItems([" "], listID: list.id, store: store) }
+        #expect(throws: NagActions.Failure.noSuchList) { try NagActions.addListItems(["x"], listID: UUID(), store: store) }
+    }
+}
