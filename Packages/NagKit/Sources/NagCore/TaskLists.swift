@@ -365,3 +365,65 @@ extension NagState {
         tasks[index].updatedAt = now
     }
 }
+
+// MARK: - Lookup
+
+/// Why a list or task named by Siri, Shortcuts or an MCP client couldn't be found.
+public enum ListLookupError: Error, Hashable, Sendable {
+    case noMatch
+    /// More than one matched: their titles.
+    case ambiguous([String])
+}
+
+/// An ID, then an exact title ignoring case, then a single title containing `text`.
+func lookUp<T>(_ text: String, in candidates: [T], id: (T) -> UUID, title: (T) -> String) -> Result<T, ListLookupError> {
+    let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty else { return .failure(.noMatch) }
+    if let uuid = UUID(uuidString: text), let match = candidates.first(where: { id($0) == uuid }) { return .success(match) }
+    let exact = candidates.filter { title($0).localizedCaseInsensitiveCompare(text) == .orderedSame }
+    if exact.count == 1 { return .success(exact[0]) }
+    let matches = exact.isEmpty ? candidates.filter { title($0).localizedStandardContains(text) } : exact
+    switch matches.count {
+    case 0: return .failure(.noMatch)
+    case 1: return .success(matches[0])
+    default: return .failure(.ambiguous(matches.map(title)))
+    }
+}
+
+extension NagState {
+    /// The list `text` names: its ID or its title.
+    public func findList(_ text: String) -> Result<TaskList, ListLookupError> {
+        lookUp(text, in: lists, id: \.id, title: \.title)
+    }
+
+    /// The tag called `name`, ignoring case.
+    public func tag(named name: String) -> ListTag? {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return tags.first { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }
+    }
+
+    /// The tag called `name`, made with an unused color if there isn't one yet.
+    public mutating func tag(named name: String, creatingAt now: Date) -> ListTag? {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return nil }
+        if let existing = tag(named: name) { return existing }
+        let used = Set(tags.map(\.colorName))
+        let tag = ListTag(name: name, color: TagColor.allCases.first { !used.contains($0.rawValue) } ?? .gray, now: now)
+        tags.append(tag)
+        return tag
+    }
+}
+
+extension TaskList {
+    /// The task `text` names: its ID or its title. Open tasks are preferred when `done` is false, done
+    /// ones when it's true.
+    public func findItem(_ text: String, done: Bool? = nil) -> Result<TaskItem, ListLookupError> {
+        if let done {
+            let preferred = items.filter { $0.isDone == done }
+            let found = lookUp(text, in: preferred, id: \.id, title: \.title)
+            if case .success = found { return found }
+            if case .failure(.ambiguous) = found { return found }
+        }
+        return lookUp(text, in: items, id: \.id, title: \.title)
+    }
+}

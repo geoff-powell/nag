@@ -12,6 +12,8 @@ public enum NagActions {
         case cannotSnooze
         case cannotStart
         case noSuchList
+        case noSuchTask
+        case noTaskTitle
         case nothingOpen
     }
 
@@ -87,6 +89,45 @@ public enum NagActions {
         return try result.get()
     }
 
+    /// Adds tasks to the end of a list. Returns the list as saved.
+    @discardableResult
+    public static func addListItems(
+        _ titles: [String],
+        listID: UUID,
+        store: SharedStore = .shared,
+        now: Date = .now
+    ) throws(Failure) -> TaskList {
+        let result: Result<TaskList, Failure> = store.update { state in
+            guard let index = state.lists.firstIndex(where: { $0.id == listID }) else { return .failure(.noSuchList) }
+            let added = titles.compactMap { state.lists[index].addItem($0, now: now) }
+            guard !added.isEmpty else { return .failure(.noTaskTitle) }
+            return .success(state.lists[index])
+        }
+        return try result.get()
+    }
+
+    /// Ticks a task off or puts it back. `itemID == nil` ticks off the next open task. Ticking one off
+    /// starts the list's nag.
+    @discardableResult
+    public static func setListItem(
+        _ itemID: UUID?,
+        listID: UUID,
+        done: Bool = true,
+        store: SharedStore = .shared,
+        now: Date = .now
+    ) throws(Failure) -> TaskItem {
+        let result: Result<TaskItem, Failure> = store.update { state in
+            guard let list = state.list(listID) else { return .failure(.noSuchList) }
+            guard let itemID else {
+                return state.tickNextItem(inList: listID, at: now).map { .success($0) } ?? .failure(.nothingOpen)
+            }
+            guard list.item(itemID) != nil else { return .failure(.noSuchTask) }
+            state.setItem(itemID, inList: listID, done: done, at: now)
+            return state.list(listID)?.item(itemID).map { .success($0) } ?? .failure(.noSuchTask)
+        }
+        return try result.get()
+    }
+
     @discardableResult
     public static func lockNow(
         profileID: UUID,
@@ -125,6 +166,8 @@ extension NagActions.Failure: LocalizedError {
         case .cannotSnooze: "This nag can't be snoozed right now."
         case .cannotStart: "This nag can't be started right now."
         case .noSuchList: "That list no longer exists."
+        case .noSuchTask: "That task isn't on the list anymore."
+        case .noTaskTitle: "The task needs a name."
         case .nothingOpen: "Everything on that list is done."
         }
     }
