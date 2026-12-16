@@ -200,7 +200,15 @@ struct MacListDetail: View {
         }
         .animation(.snappy(duration: 0.3), value: list.items)
         .navigationTitle(list.title)
+        // A NavigationStack in a split view's detail column has no back button of its own on macOS.
+        .navigationBarBackButtonHidden()
         .toolbar {
+            ToolbarItem(placement: .navigation) {
+                Button("Lists", systemImage: "chevron.backward") { model.listPath.removeAll() }
+                    .keyboardShortcut("[", modifiers: .command)
+                    .help("Back to Lists")
+                    .accessibilityIdentifier("list.back")
+            }
             ToolbarItem {
                 Button("Edit list", systemImage: "pencil") { editingList = .edit(list) }
             }
