@@ -41,7 +41,7 @@ internal class NagWidget : GlanceAppWidget() {
                 state = store.read()
                 onDispose { store.preferences.unregisterOnSharedPreferenceChangeListener(listener) }
             }
-            val nags = state.nags.filterNot { it.completed || it.archived }.sortedBy { it.due }.take(3)
+            val nags = state.nags.filterNot { it.completed || it.archived || state.suppressed(it) }.sortedBy { it.due }.take(3)
             GlanceTheme { WidgetContent(context, nags) }
         }
     }

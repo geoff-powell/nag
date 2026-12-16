@@ -53,10 +53,15 @@ public enum NagAlarmSync {
                 .flatMap { try? JSONDecoder().decode([UUID: Record].self, from: $0) } ?? [:]
             let quietHours = state.settings.quietHours
             let requests = Dictionary(uniqueKeysWithValues: state.tasks.compactMap { task -> (UUID, Request)? in
-                guard let start = task.nagStart,
+                guard let start = task.nagStart, !state.isSuppressed(task),
                       let date = task.alarmDate(
                         quietHours: quietHours, focusFilter: state.settings.focusFilter, calendar: calendar
-                      ) else { return nil }
+                      )
+                else { return nil }
+                let fireAt = quietHours.nextAllowed(after: max(date, now.addingTimeInterval(3)), calendar: calendar)
+                if let window = task.activeWindow, window.instance(containing: fireAt, calendar: calendar) == nil {
+                    return nil
+                }
                 return (task.id, Request(
                     occurrence: task.startAt, start: start, mode: task.style.alarmMode,
                     date: date, title: task.title, canSnooze: (task.snoozesLeft ?? 1) > 0

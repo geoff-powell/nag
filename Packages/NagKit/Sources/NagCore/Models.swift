@@ -55,6 +55,26 @@ public struct NagTime: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
+/// A daily window a custom-schedule nag reminds in, every `intervalMinutes`, on the chosen days.
+public struct NagWindow: Codable, Hashable, Sendable {
+    /// Minutes after midnight.
+    public var startMinute: Int
+    /// Minutes after midnight. Earlier than `startMinute` means the window runs past midnight.
+    public var endMinute: Int
+    /// Calendar weekday numbers (1 = Sunday … 7 = Saturday) of the days a window starts on.
+    public var weekdays: Set<Int>
+    public var intervalMinutes: Int
+
+    public static let intervalRange = 5...240
+
+    public init(startMinute: Int = 9 * 60 + 30, endMinute: Int = 17 * 60, weekdays: Set<Int> = [2, 3, 4, 5, 6], intervalMinutes: Int = 30) {
+        self.startMinute = startMinute
+        self.endMinute = endMinute
+        self.weekdays = weekdays
+        self.intervalMinutes = intervalMinutes
+    }
+}
+
 /// How the nag interval tightens the longer a nag stays undone.
 public enum Escalation: String, Codable, CaseIterable, Sendable {
     case steady
@@ -255,6 +275,11 @@ public struct NagTask: Codable, Hashable, Identifiable, Sendable {
     public var externalID: String?
     /// Opens the item the nag came from: a note, an event, a Muse board.
     public var link: URL?
+    /// The task list this nag reminds you about.
+    public var listID: UUID?
+    /// Reminds every few minutes inside a daily window instead of at set times. Only used with `.custom`,
+    /// whose `times` hold the window start so older builds still nag once a day.
+    public var window: NagWindow?
 
     public init(
         id: UUID = UUID(),
@@ -270,6 +295,8 @@ public struct NagTask: Codable, Hashable, Identifiable, Sendable {
         source: String? = nil,
         externalID: String? = nil,
         link: URL? = nil,
+        listID: UUID? = nil,
+        window: NagWindow? = nil,
         now: Date = .now
     ) {
         self.id = id
@@ -294,13 +321,15 @@ public struct NagTask: Codable, Hashable, Identifiable, Sendable {
         self.source = source
         self.externalID = externalID
         self.link = link
+        self.listID = listID
+        self.window = window
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, title, notes, createdAt, updatedAt, startAt, repeatRule, repeatKind, repeatEvery, monthDay, times, style, proof
         case completedAt, lastCompletedAt, snoozedUntil, startedAt, snoozeCount
         case completionUndo, undoneCompletionAt, archiveStatus
-        case source, externalID, link
+        case source, externalID, link, listID, window
     }
 
     public init(from decoder: any Decoder) throws {
@@ -333,6 +362,8 @@ public struct NagTask: Codable, Hashable, Identifiable, Sendable {
         source = try c.decodeIfPresent(String.self, forKey: .source)
         externalID = try c.decodeIfPresent(String.self, forKey: .externalID)
         link = try c.decodeIfPresent(URL.self, forKey: .link)
+        listID = try c.decodeIfPresent(UUID.self, forKey: .listID)
+        window = (try? c.decodeIfPresent(NagWindow.self, forKey: .window)) ?? nil
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -362,6 +393,8 @@ public struct NagTask: Codable, Hashable, Identifiable, Sendable {
         try c.encodeIfPresent(source, forKey: .source)
         try c.encodeIfPresent(externalID, forKey: .externalID)
         try c.encodeIfPresent(link, forKey: .link)
+        try c.encodeIfPresent(listID, forKey: .listID)
+        try c.encodeIfPresent(window, forKey: .window)
     }
 }
 
@@ -651,6 +684,11 @@ public struct NagState: Codable, Hashable, Sendable {
     /// The latest heartbeats from iCloud, copied here so the DeviceActivity monitor (which can't read
     /// iCloud) plans with them too.
     public var devices: [DeviceHeartbeat]
+    public var lists: [TaskList]
+    public var tags: [ListTag]
+    /// IDs of deleted lists and tags and when they were deleted, so deletions sync between devices.
+    public var deletedLists: [String: Date]
+    public var deletedTags: [String: Date]
 
     public init(
         tasks: [NagTask] = [],
@@ -658,7 +696,11 @@ public struct NagState: Codable, Hashable, Sendable {
         keys: [UnlockKey] = [],
         settings: AppSettings = AppSettings(),
         deletedTasks: [String: Date] = [:],
-        devices: [DeviceHeartbeat] = []
+        devices: [DeviceHeartbeat] = [],
+        lists: [TaskList] = [],
+        tags: [ListTag] = [],
+        deletedLists: [String: Date] = [:],
+        deletedTags: [String: Date] = [:]
     ) {
         self.tasks = tasks
         self.profiles = profiles
@@ -666,10 +708,14 @@ public struct NagState: Codable, Hashable, Sendable {
         self.settings = settings
         self.deletedTasks = deletedTasks
         self.devices = devices
+        self.lists = lists
+        self.tags = tags
+        self.deletedLists = deletedLists
+        self.deletedTags = deletedTags
     }
 
     private enum CodingKeys: String, CodingKey {
-        case tasks, profiles, keys, settings, deletedTasks, devices
+        case tasks, profiles, keys, settings, deletedTasks, devices, lists, tags, deletedLists, deletedTags
     }
 
     public init(from decoder: any Decoder) throws {
@@ -680,9 +726,15 @@ public struct NagState: Codable, Hashable, Sendable {
         settings = try c.decodeIfPresent(AppSettings.self, forKey: .settings) ?? AppSettings()
         deletedTasks = try c.decodeIfPresent([String: Date].self, forKey: .deletedTasks) ?? [:]
         devices = (try? c.decodeIfPresent([DeviceHeartbeat].self, forKey: .devices)) ?? []
+        lists = try c.decodeIfPresent([TaskList].self, forKey: .lists) ?? []
+        tags = try c.decodeIfPresent([ListTag].self, forKey: .tags) ?? []
+        deletedLists = try c.decodeIfPresent([String: Date].self, forKey: .deletedLists) ?? [:]
+        deletedTags = try c.decodeIfPresent([String: Date].self, forKey: .deletedTags) ?? [:]
     }
 
     public func task(_ id: UUID) -> NagTask? { tasks.first { $0.id == id } }
+    public func list(_ id: UUID) -> TaskList? { lists.first { $0.id == id } }
+    public func tag(_ id: UUID) -> ListTag? { tags.first { $0.id == id } }
     public func profile(_ id: UUID) -> LockProfile? { profiles.first { $0.id == id } }
     public func key(_ id: UUID) -> UnlockKey? { keys.first { $0.id == id } }
 
