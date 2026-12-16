@@ -213,7 +213,7 @@ internal fun SettingsContent(quiet: QuietHours?, notifications: Boolean, exact: 
                 if (!enabled) null else QuietHours(minuteOfDay(from), minuteOfDay(to)).also {
                     require(it.start != it.end) { "Choose different start and end times" }
                 }
-            }.onSuccess(onSave).onFailure { error = it.message }
+            }.onSuccess { error = null; onSave(it) }.onFailure { error = it.message }
         }) { Text("Save quiet hours") }
     }
 }

@@ -54,6 +54,10 @@ class NagScreenshotTest {
         Nags(selected = overdue)
     }
 
+    @Test fun narrowTabletSelection() = snapshot(tablet.copy(screenWidth = 768)) {
+        Nags(selected = overdue)
+    }
+
     @Test fun phoneEditorDarkLarge() = snapshot(phone.copy(fontScale = 1.5f), dark = true) {
         Nags()
         NagEditor(overdue, {}, clock = { now }, zone = ZoneOffset.UTC) {}

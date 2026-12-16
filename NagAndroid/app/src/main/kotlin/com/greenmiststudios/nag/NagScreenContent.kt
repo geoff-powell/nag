@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextDecoration
@@ -60,13 +61,12 @@ internal fun NagScaffold(page: NagPage, snackbar: SnackbarHostState, onPage: (Na
 @Composable
 internal fun NagPaneLayout(hasSelection: Boolean, list: @Composable (Modifier) -> Unit,
     detail: @Composable () -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val wide = maxWidth >= 720.dp
-        Row(Modifier.fillMaxSize()) {
-            if (wide || !hasSelection) list(Modifier.weight(1f))
-            if (wide && hasSelection) VerticalDivider()
-            if (hasSelection) Column(Modifier.weight(1f)) { detail() }
-        }
+    // Window width, not slot width: the navigation rail takes ~80dp from the content slot.
+    val wide = LocalConfiguration.current.screenWidthDp >= 720
+    Row(Modifier.fillMaxSize()) {
+        if (wide || !hasSelection) list(Modifier.weight(1f))
+        if (wide && hasSelection) VerticalDivider()
+        if (hasSelection) Column(Modifier.weight(1f)) { detail() }
     }
 }
 
