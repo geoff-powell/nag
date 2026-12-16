@@ -113,6 +113,9 @@ final class NagMacUITests: XCTestCase {
         // Task titles are editable in place, so they show as text fields.
         XCTAssertTrue(window.textFields["item.Reply to API review comments"].firstMatch.waitForExistence(timeout: 5))
         try assertSettles("on a list")
+
+        window.buttons["list.back"].firstMatch.click()
+        XCTAssertTrue(window.descendants(matching: .any)["list.Weekend chores"].firstMatch.waitForExistence(timeout: 5))
     }
 
     // MARK: - Helpers
