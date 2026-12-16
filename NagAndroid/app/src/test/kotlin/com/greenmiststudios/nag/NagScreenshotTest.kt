@@ -54,7 +54,7 @@ class NagScreenshotTest {
         Nags(selected = overdue)
     }
 
-    @Test fun narrowTabletSelection() = snapshot(tablet.copy(screenWidth = 768)) {
+    @Test fun narrowTabletSelection() = snapshot(tablet.copy(screenWidth = 768, screenHeight = 700)) {
         Nags(selected = overdue)
     }
 
