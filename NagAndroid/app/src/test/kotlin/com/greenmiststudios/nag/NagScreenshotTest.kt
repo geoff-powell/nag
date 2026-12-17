@@ -54,6 +54,10 @@ class NagScreenshotTest {
         Nags(selected = overdue)
     }
 
+    @Test fun narrowTabletSelection() = snapshot(tablet.copy(screenWidth = 768, screenHeight = 700)) {
+        Nags(selected = overdue)
+    }
+
     @Test fun phoneEditorDarkLarge() = snapshot(phone.copy(fontScale = 1.5f), dark = true) {
         Nags()
         NagEditor(overdue, {}, clock = { now }, zone = ZoneOffset.UTC) {}
@@ -102,7 +106,7 @@ class NagScreenshotTest {
                     onSelect = {}, onClearDone = {}, onCompletionChange = {})
             }, detail = {
                 if (selected != null) NagDetail(selected, now, TimeZone.UTC,
-                    onBack = {}, onEdit = {}, onShare = {}, onDone = {}, onStart = {}, onSnooze = {},
+                    onEdit = {}, onShare = {}, onDone = {}, onStart = {}, onSnooze = {},
                     onReopen = {}, onArchive = {}, onDuplicate = {}, onDelete = {})
             })
         }
@@ -110,8 +114,8 @@ class NagScreenshotTest {
 
     @Composable
     private fun Shell(page: NagPage, content: @Composable () -> Unit) {
-        NagScaffold(page, remember { SnackbarHostState() }, onLocks = {}, onSettings = {}, onNags = {},
-            onNewNag = {}, content = content)
+        NagScaffold(page, remember { SnackbarHostState() }, onPage = {}, onNewNag = {},
+            content = content)
     }
 
     private companion object {
