@@ -24,7 +24,7 @@ struct AddListTaskIntent: AppIntent {
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         do {
-            let saved = try NagActions.addListItems([task], listID: list.id)
+            let (saved, _) = try NagActions.addListItems([task], listID: list.id)
             await finishIntent()
             let open = saved.openItems.count
             return .result(dialog: "Added to “\(saved.title)”. \(open == 1 ? "1 task" : "\(open) tasks") open.")
