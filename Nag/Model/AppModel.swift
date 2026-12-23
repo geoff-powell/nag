@@ -82,6 +82,7 @@ final class AppModel {
         }
         heartbeatSync = heartbeat
         heartbeat.start()
+        NagShortcuts.updateAppShortcutParameters()
         sync()
     }
 
@@ -96,12 +97,22 @@ final class AppModel {
     }
 
     func reload() {
+        let previousListTitles = state.lists.map(\.title)
         state = store.load()
+        refreshShortcutsIfListTitlesChanged(from: previousListTitles)
+    }
+
+    /// Siri phrases such as "Add to my packing list" name lists, so they need the current titles.
+    private func refreshShortcutsIfListTitlesChanged(from previousTitles: [String]) {
+        if state.lists.map(\.title) != previousTitles {
+            NagShortcuts.updateAppShortcutParameters()
+        }
     }
 
     /// Applies a change to the stored state, then syncs everything that depends on it.
     func update(_ change: (inout NagState) -> Void) {
         let previousQuietHours = state.settings.syncedQuietHours
+        let previousListTitles = state.lists.map(\.title)
         state = store.update { state in
             change(&state)
             return state
@@ -110,6 +121,7 @@ final class AppModel {
         if state.settings.syncedQuietHours != previousQuietHours {
             quietHoursSync?.reconcile()
         }
+        refreshShortcutsIfListTitlesChanged(from: previousListTitles)
         sync()
     }
 
