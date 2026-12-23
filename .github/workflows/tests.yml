@@ -54,8 +54,7 @@ jobs:
     name: Test and build
     needs: changes
     if: needs.changes.outputs.apple == 'true'
-    # Hosted macos-latest jobs often go unassigned for 15 minutes and get cancelled, so use the larger runner.
-    runs-on: xcode-27
+    runs-on: macos-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
