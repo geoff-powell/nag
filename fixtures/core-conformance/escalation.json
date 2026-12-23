@@ -67,7 +67,10 @@
       "name": "a zero base interval is raised to one minute",
       "input": { "escalation": "steady", "baseSeconds": 0, "overdueSeconds": 0 },
       "expect": { "intervalSeconds": 60, "nextTighteningSeconds": null },
-      "divergence": { "csharp": "Steady returns IntervalMinutes unclamped (0). Validate() rejects 0 before it is stored.", "kotlin": "Steady returns the base unclamped (0). Nothing validates interval." }
+      "divergence": {
+        "csharp": { "fields": ["intervalSeconds"], "reason": "Steady returns IntervalMinutes unclamped (0). Validate() rejects 0 before it is stored." },
+        "kotlin": { "fields": ["intervalSeconds"], "reason": "Steady returns the base unclamped (0). Nothing validates interval." }
+      }
     },
     {
       "name": "a base under a minute is raised to one minute",

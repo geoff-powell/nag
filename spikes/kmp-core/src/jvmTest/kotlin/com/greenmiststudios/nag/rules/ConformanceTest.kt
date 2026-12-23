@@ -77,15 +77,18 @@ class ConformanceTest {
             val caseName = case.string("name")
             if (case["skip"]?.jsonObject?.containsKey(IMPLEMENTATION) == true) continue
             val actual = evaluate(case.getValue("input").jsonObject)
-            val mismatches = case.getValue("expect").jsonObject.entries
-                .filter { (key, expected) -> key in actual && !matches(expected, actual[key]) }
-                .map { (key, expected) -> "$key: expected $expected, got ${actual[key]}" }
-            val divergence = case["divergence"]?.jsonObject?.get(IMPLEMENTATION)
+            val expect = case.getValue("expect").jsonObject
+            // This slice computes every expect key, so a missing one is a mismatch.
+            val mismatched = expect.keys.filter { key -> key !in actual || !matches(expect.getValue(key), actual[key]) }.toSet()
+            fun detail(key: String) =
+                if (key in actual) "$key: expected ${expect.getValue(key)}, got ${actual[key]}" else "$key: not produced"
+            val divergence = case["divergence"]?.jsonObject?.get(IMPLEMENTATION)?.jsonObject
+            val declared = divergence?.get("fields")?.jsonArray?.map { it.jsonPrimitive.content }?.toSet().orEmpty()
             when {
-                mismatches.isEmpty() && divergence == null -> println("PASS $name: $caseName")
-                mismatches.isNotEmpty() && divergence != null -> println("KNOWN $name: $caseName")
-                mismatches.isEmpty() -> failures += "$name: $caseName now matches; remove its $IMPLEMENTATION divergence"
-                else -> failures += "$name: $caseName: ${mismatches.joinToString("; ")}"
+                divergence == null && mismatched.isEmpty() -> println("PASS $name: $caseName")
+                divergence == null -> failures += "$name: $caseName: ${mismatched.sorted().joinToString("; ", transform = ::detail)}"
+                mismatched == declared -> println("KNOWN $name: $caseName")
+                else -> failures += "$name: $caseName: declared ${declared.sorted()} but mismatched ${mismatched.sorted()}"
             }
         }
         if (failures.isNotEmpty()) fail(failures.joinToString("\n"))

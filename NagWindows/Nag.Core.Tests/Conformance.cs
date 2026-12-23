@@ -19,7 +19,7 @@ static class Conformance
                 Due = Reference.LocalDateTime.AddSeconds(-input.GetProperty("overdueSeconds").GetDouble()),
             };
             return new() { ["intervalSeconds"] = reminder.NotificationInterval(Reference) * 60 };
-        }));
+        }, unproduced: ["nextTighteningSeconds"]));
         failures.AddRange(Run("snooze", input =>
         {
             var now = Time(input, "now")!.Value;
@@ -49,7 +49,7 @@ static class Conformance
                 QuietEndHour = input.GetProperty("endMinute").GetInt32() / 60,
             };
             return new() { ["quiet"] = settings.IsQuiet(Time(input, "at")!.Value) };
-        }));
+        }, unproduced: ["nextAllowed"]));
         failures.AddRange(Run("recurrence", input =>
         {
             var reminder = new Reminder
@@ -67,7 +67,7 @@ static class Conformance
         if (failures.Count > 0) throw new Exception(string.Join(Environment.NewLine, failures));
     }
 
-    static List<string> Run(string name, Func<JsonElement, Dictionary<string, object?>> evaluate)
+    static List<string> Run(string name, Func<JsonElement, Dictionary<string, object?>> evaluate, string[]? unproduced = null)
     {
         var failures = new List<string>();
         using var file = JsonDocument.Parse(File.ReadAllText(Path.Combine(Directory(), name + ".json")));
@@ -87,16 +87,33 @@ static class Conformance
                 continue;
             }
             var actual = evaluate(testCase.GetProperty("input"));
-            var mismatches = testCase.GetProperty("expect").EnumerateObject()
-                .Where(e => actual.ContainsKey(e.Name) && !Matches(e.Value, actual[e.Name]))
-                .Select(e => $"{e.Name}: expected {e.Value}, got {actual[e.Name] ?? "null"}")
-                .ToList();
-            string? divergence = Reason(testCase, "divergence");
-            if (mismatches.Count == 0 && divergence is null) Console.WriteLine($"PASS {name}: {caseName}");
-            else if (mismatches.Count > 0 && divergence is not null)
-                Console.WriteLine($"KNOWN {name}: {caseName} ({divergence}) {string.Join("; ", mismatches)}");
-            else if (mismatches.Count == 0) failures.Add($"{name}: {caseName} now matches; remove its {Implementation} divergence");
-            else failures.Add($"{name}: {caseName}: {string.Join("; ", mismatches)}");
+            var expect = testCase.GetProperty("expect");
+            // Fields this implementation can't compute are ignored; any other missing key is a mismatch.
+            var mismatched = expect.EnumerateObject()
+                .Where(e => actual.ContainsKey(e.Name) ? !Matches(e.Value, actual[e.Name]) : !(unproduced ?? []).Contains(e.Name))
+                .Select(e => e.Name)
+                .ToHashSet();
+            string Detail(string key) => actual.ContainsKey(key)
+                ? $"{key}: expected {expect.GetProperty(key)}, got {actual[key] ?? "null"}"
+                : $"{key}: not produced";
+            string report = string.Join("; ", mismatched.Order().Select(Detail));
+            var divergence = Divergence(testCase);
+            if (divergence is null)
+            {
+                if (mismatched.Count == 0) Console.WriteLine($"PASS {name}: {caseName}");
+                else failures.Add($"{name}: {caseName}: {report}");
+            }
+            else if (mismatched.SetEquals(divergence.Value.Fields))
+                Console.WriteLine($"KNOWN {name}: {caseName} ({divergence.Value.Reason}) {report}");
+            else
+            {
+                var fixedFields = divergence.Value.Fields.Except(mismatched).Order().ToList();
+                var extra = mismatched.Except(divergence.Value.Fields).Order().ToList();
+                var problems = new List<string>();
+                if (fixedFields.Count > 0) problems.Add($"now matches {string.Join(", ", fixedFields)}; remove from its {Implementation} divergence");
+                if (extra.Count > 0) problems.Add("unexpected: " + string.Join("; ", extra.Select(Detail)));
+                failures.Add($"{name}: {caseName}: {string.Join("; ", problems)}");
+            }
         }
         return failures;
     }
@@ -115,6 +132,11 @@ static class Conformance
     static string? Reason(JsonElement testCase, string kind) =>
         testCase.TryGetProperty(kind, out var reasons) && reasons.TryGetProperty(Implementation, out var reason)
             ? reason.GetString() : null;
+
+    static (HashSet<string> Fields, string Reason)? Divergence(JsonElement testCase) =>
+        testCase.TryGetProperty("divergence", out var all) && all.TryGetProperty(Implementation, out var entry)
+            ? (entry.GetProperty("fields").EnumerateArray().Select(f => f.GetString()!).ToHashSet(), entry.GetProperty("reason").GetString()!)
+            : null;
 
     static DateTimeOffset? Time(JsonElement input, string key) =>
         input.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String

@@ -12,3 +12,9 @@ kotlin {
         commonTest.dependencies { implementation(kotlin("test")) }
     }
 }
+
+tasks.named<Test>("jvmTest") {
+    inputs.dir(layout.projectDirectory.dir("../../fixtures/core-conformance"))
+        .withPropertyName("conformanceFixtures")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+}

@@ -67,7 +67,7 @@
       "input": { "enabled": true, "startMinute": 60, "endMinute": 150, "at": "2026-03-08T01:45:00-05:00" },
       "expect": { "quiet": true, "nextAllowed": "2026-03-08T03:00:00-04:00" },
       "skip": { "csharp": "Quiet hours are whole hours." },
-      "divergence": { "kotlin": "kotlinx-datetime moves a time in the gap forward by the gap's length: 03:30." }
+      "divergence": { "kotlin": { "fields": ["nextAllowed"], "reason": "kotlinx-datetime moves a time in the gap forward by the gap's length: 03:30." } }
     },
     {
       "name": "an overnight window across spring forward",
@@ -80,7 +80,10 @@
       "input": { "enabled": true, "startMinute": 1320, "endMinute": 90, "at": "2026-11-01T01:15:00-05:00" },
       "expect": { "quiet": true, "nextAllowed": "2026-11-01T01:30:00-05:00" },
       "skip": { "csharp": "Quiet hours are whole hours." },
-      "divergence": { "swift": "nextAllowed resolves 01:30 to the first (EDT) 01:30, which has passed, then adds a day: quiet until 01:30 on 2 November.", "kotlin": "defer() resolves the window's end to the first (EDT) 01:30, which has passed, so the second 01:15 isn't quiet." }
+      "divergence": {
+        "swift": { "fields": ["nextAllowed"], "reason": "nextAllowed resolves 01:30 to the first (EDT) 01:30, which has passed, then adds a day: quiet until 01:30 on 2 November." },
+        "kotlin": { "fields": ["quiet", "nextAllowed"], "reason": "defer() resolves the window's end to the first (EDT) 01:30, which has passed, so the second 01:15 isn't quiet." }
+      }
     }
   ]
 }
