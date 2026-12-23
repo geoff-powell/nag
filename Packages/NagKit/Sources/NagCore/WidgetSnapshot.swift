@@ -140,19 +140,23 @@ public struct WidgetSnapshot: Hashable, Sendable {
         }
 
         for task in state.tasks {
-            guard !task.isArchived, !task.isFinished else { continue }
+            guard !task.isArchived, !task.isFinished, !state.isSuppressed(task) else { continue }
             let nagStart = task.nagStart
+            if let window = task.activeWindow {
+                consider(window.instance(containing: now, calendar: calendar)?.end.addingTimeInterval(1))
+                consider(window.nextStart(after: now, calendar: calendar))
+            }
             if !task.isOutstanding(at: now) { consider(nagStart) }
             consider(task.snoozedUntil)
             consider(task.workingUntil())
 
-            guard task.isOutstanding(at: now) else { continue }
+            guard state.isDue(task, at: now, calendar: calendar) else { continue }
             let actions = NagActionAvailability.make(task: task, state: state, now: now, calendar: calendar)
             allDue.append(NagSummary(
                 id: task.id,
                 title: task.title,
                 dueAt: nagStart ?? task.startAt,
-                isOverdue: task.isNagging(at: now),
+                isOverdue: task.isNagging(at: now) && task.isInWindow(at: now, calendar: calendar),
                 isSnoozed: task.isSnoozed(at: now),
                 isStarted: task.isStarted(at: now),
                 canComplete: actions.canComplete,

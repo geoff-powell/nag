@@ -49,6 +49,24 @@ enum MacUITesting {
         taxes.complete(at: now.addingTimeInterval(-2 * 3600), calendar: calendar)
 
         state.tasks = [meds, plants, taxes]
+
+        let work = ListTag(name: "work", color: .purple, now: now)
+        let personal = ListTag(name: "personal", color: .teal, now: now)
+        var sprint = TaskList(title: "Sprint follow-ups", tagIDs: [work.id], now: now)
+        for title in ["Reply to API review comments", "Update rollout doc", "Book retro room", "Chase design sign-off",
+                      "Send status update", "File perf bug", "Merge auth fix"] {
+            sprint.addItem(title, now: now)
+        }
+        for (offset, item) in sprint.items.suffix(3).enumerated() {
+            sprint.setItem(item.id, done: true, now: now.addingTimeInterval(Double(-offset) * 86_400))
+        }
+        var chores = TaskList(title: "Weekend chores", tagIDs: [personal.id], now: now)
+        for title in ["Clean gutters", "Mow the lawn", "Fix the gate", "Wash the car", "Sort the garage"] {
+            chores.addItem(title, now: now)
+        }
+        chores.setItem(chores.items[0].id, done: true, now: now)
+        state.tags = [work, personal]
+        state.lists = [sprint, chores]
         return state
     }
 

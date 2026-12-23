@@ -56,6 +56,15 @@ enum UITesting {
         taxes.complete(at: now.addingTimeInterval(-2 * 3600), calendar: calendar)
 
         state.tasks = [meds, plants, stretch, taxes]
+
+        let home = ListTag(name: "home", color: .teal, now: now)
+        var chores = TaskList(title: "Weekend chores", tagIDs: [home.id], now: now.addingTimeInterval(-86_400))
+        chores.addItem("Clean gutters", now: now)
+        if let mow = chores.addItem("Mow the lawn", now: now) {
+            chores.setItem(mow.id, done: true, now: now.addingTimeInterval(-3600))
+        }
+        state.tags = [home]
+        state.lists = [chores]
         return state
     }
 }

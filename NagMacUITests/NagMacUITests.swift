@@ -10,6 +10,8 @@ import XCTest
 /// - "Take meds": daily, 20 minutes overdue (so the nag panel shows too).
 /// - "Water the plants": one-off, starts in 2 hours.
 /// - "File taxes": one-off, finished.
+///
+/// Seeded lists: "Sprint follow-ups" (work, 3 of 7 done) and "Weekend chores" (personal, 1 of 5 done).
 @MainActor
 final class NagMacUITests: XCTestCase {
     /// An idle menu bar app should be well under this. The runaway loop passed 3 GB in 20 seconds.
@@ -88,12 +90,32 @@ final class NagMacUITests: XCTestCase {
         launch()
         let window = openMainWindow()
         let sidebar = window.outlines["Sidebar"]
-        for section in ["Locks", "Settings", "Nags"] {
+        for section in ["Lists", "Locks", "Settings", "Nags"] {
             let row = sidebar.staticTexts[section].firstMatch
             XCTAssertTrue(row.waitForExistence(timeout: 5), section)
             row.click()
             try assertSettles("on \(section)")
         }
+    }
+
+    func testListsSectionShowsListsAndTasks() throws {
+        launch()
+        let window = openMainWindow()
+        let row = window.outlines["Sidebar"].staticTexts["Lists"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.click()
+        let list = window.descendants(matching: .any)["list.Sprint follow-ups"].firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 5))
+        XCTAssertTrue(window.descendants(matching: .any)["list.Weekend chores"].firstMatch.exists)
+        try assertSettles("on Lists")
+
+        list.click()
+        // Task titles are editable in place, so they show as text fields.
+        XCTAssertTrue(window.textFields["item.Reply to API review comments"].firstMatch.waitForExistence(timeout: 5))
+        try assertSettles("on a list")
+
+        window.buttons["list.back"].firstMatch.click()
+        XCTAssertTrue(window.descendants(matching: .any)["list.Weekend chores"].firstMatch.waitForExistence(timeout: 5))
     }
 
     // MARK: - Helpers

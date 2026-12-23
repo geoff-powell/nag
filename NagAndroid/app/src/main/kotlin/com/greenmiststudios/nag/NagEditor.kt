@@ -9,11 +9,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.greenmiststudios.nag.core.Escalation
+import com.greenmiststudios.nag.core.ListTag
 import com.greenmiststudios.nag.core.Nag
+import com.greenmiststudios.nag.core.NagWindow
 import com.greenmiststudios.nag.core.QuietHours
 import com.greenmiststudios.nag.core.Repeat
 import com.greenmiststudios.nag.core.Schedule
 import com.greenmiststudios.nag.core.Slot
+import com.greenmiststudios.nag.core.TaskList
+import com.greenmiststudios.nag.core.clockText
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.ZoneId
@@ -21,6 +25,7 @@ import java.time.ZoneId
 // Save each custom time as one integer with a seven-bit weekday mask.
 private const val DAY_MASK_SIZE = 1 shl 7
 private val everyDay = (1..7).toSet()
+private val WINDOW_INTERVALS = listOf(5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240)
 
 private fun dayMask(days: Set<Int>) = days.sumOf { 1 shl (it - 1) }
 private fun slotDays(value: Int) = (1..7).filter { value and (1 shl (it - 1)) != 0 }.toSet()
@@ -31,7 +36,7 @@ internal fun daysText(days: Set<Int>): String =
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun NagEditor(nag: Nag, onDismiss: () -> Unit, clock: () -> Long = System::currentTimeMillis,
-    zone: ZoneId = ZoneId.systemDefault(), onSave: (Nag) -> Unit) {
+    zone: ZoneId = ZoneId.systemDefault(), list: TaskList? = null, onOpenList: () -> Unit = {}, onSave: (Nag) -> Unit) {
     val schedule = nag.schedule
     var title by rememberSaveable { mutableStateOf(nag.title) }
     var notes by rememberSaveable { mutableStateOf(nag.notes) }
@@ -54,6 +59,15 @@ internal fun NagEditor(nag: Nag, onDismiss: () -> Unit, clock: () -> Long = Syst
     var snooze by rememberSaveable { mutableStateOf(nag.snoozeMinutes.toString()) }
     var limit by rememberSaveable { mutableStateOf(nag.snoozeLimit?.toString().orEmpty()) }
     var work by rememberSaveable { mutableStateOf(nag.workMinutes.toString()) }
+    var windowed by rememberSaveable { mutableStateOf(nag.window != null) }
+    var windowDays by rememberSaveable { mutableIntStateOf(dayMask(nag.window?.weekdays ?: (1..5).toSet())) }
+    var windowStart by rememberSaveable { mutableIntStateOf(nag.window?.startMinute ?: (9 * 60 + 30)) }
+    var windowEnd by rememberSaveable { mutableIntStateOf(nag.window?.endMinute ?: (17 * 60)) }
+    var windowEvery by rememberSaveable { mutableIntStateOf(nag.window?.intervalMinutes ?: 30) }
+    var editingWindow by rememberSaveable { mutableIntStateOf(0) }
+    val window = NagWindow(windowStart, windowEnd, slotDays(windowDays), windowEvery)
+    val useWindow = repeat == Repeat.Custom && windowed
+    val is24Hour = android.text.format.DateFormat.is24HourFormat(androidx.compose.ui.platform.LocalContext.current)
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     AlertDialog(onDismissRequest = onDismiss, title = { Text(if (nag.revision == 0L) "New nag" else "Edit nag") },
         text = {
@@ -81,6 +95,38 @@ internal fun NagEditor(nag: Nag, onDismiss: () -> Unit, clock: () -> Long = Syst
                 if (repeat == Repeat.EveryDays) Field("Days between occurrences", intervalDays, { intervalDays = it })
                 if (repeat == Repeat.Monthly) Field("Day of month", monthDay, { monthDay = it }, "Blank uses the start day")
                 if (repeat == Repeat.Custom) {
+                    listOf(false to "At set times", true to "During a time window").forEach { (value, label) ->
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            RadioButton(selected = windowed == value, onClick = { windowed = value })
+                            Text(label)
+                        }
+                    }
+                }
+                if (useWindow) {
+                    val days = slotDays(windowDays)
+                    (1..7).chunked(4).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            row.forEach { day ->
+                                FilterChip(selected = day in days, onClick = { windowDays = windowDays xor (1 shl (day - 1)) },
+                                    label = { Text(daysText(setOf(day))) })
+                            }
+                        }
+                    }
+                    Row {
+                        listOf("Weekdays" to (1..5).toSet(), "Every day" to everyDay, "Weekends" to setOf(6, 7))
+                            .forEach { (label, set) -> TextButton(onClick = { windowDays = dayMask(set) }) { Text(label) } }
+                    }
+                    val format: (Int) -> String = if (is24Hour) ::timeText else ::clockText
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { editingWindow = 1 }) { Text("From ${format(windowStart)}") }
+                        OutlinedButton(onClick = { editingWindow = 2 }) { Text("To ${format(windowEnd)}") }
+                    }
+                    Choice("Every", windowEvery, WINDOW_INTERVALS, { windowEvery = it }) { "$it min" }
+                    Text(if (window.valid) window.summary(format)
+                        else "Choose different start and end times and at least one day",
+                        color = if (window.valid) androidx.compose.ui.graphics.Color.Unspecified
+                            else MaterialTheme.colorScheme.error)
+                } else if (repeat == Repeat.Custom) {
                     timeValues.forEachIndexed { index, value ->
                         val days = slotDays(value)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -103,8 +149,12 @@ internal fun NagEditor(nag: Nag, onDismiss: () -> Unit, clock: () -> Long = Syst
                         timeValues = ArrayList(timeValues).apply { add(9 * 60 * DAY_MASK_SIZE + dayMask(everyDay)) }
                     }) { Text("Add time") }
                 }
+                if (list != null) {
+                    Text("List", style = MaterialTheme.typography.titleMedium)
+                    OutlinedButton(onClick = onOpenList) { Text("☑️ ${list.title} ›") }
+                }
                 Text("Reminders", style = MaterialTheme.typography.titleMedium)
-                Field("Reminder interval in minutes", interval, { interval = it })
+                if (!useWindow) Field("Reminder interval in minutes", interval, { interval = it })
                 Choice("Escalation", escalation, Escalation.entries, { escalation = it }) { it.name }
                 Field("Work session in minutes", work, { work = it })
                 Text("Snooze", style = MaterialTheme.typography.titleMedium)
@@ -119,7 +169,8 @@ internal fun NagEditor(nag: Nag, onDismiss: () -> Unit, clock: () -> Long = Syst
                     require(title.isNotBlank()) { "Enter a title" }
                     val now = clock()
                     val anchor = startsAt ?: now
-                    val slots = if (repeat == Repeat.Custom) {
+                    require(!useWindow || window.valid) { "Choose different start and end times and at least one day" }
+                    val slots = if (useWindow) listOf(Slot(windowStart, window.weekdays)) else if (repeat == Repeat.Custom) {
                         require(timeValues.isNotEmpty() && timeValues.all { slotDays(it).isNotEmpty() }) {
                             "Add a time and select at least one day for each time"
                         }
@@ -132,6 +183,7 @@ internal fun NagEditor(nag: Nag, onDismiss: () -> Unit, clock: () -> Long = Syst
                             ?.let { number(it, 1..31, "Day of month") } ?: defaultDay else schedule.monthDay,
                         slots)
                     nag.copy(title = title.trim(), notes = notes, schedule = nextSchedule,
+                        window = if (useWindow) window else null,
                         interval = number(interval, 1..1440, "Reminder interval"), escalation = escalation,
                         snoozeMinutes = number(snooze, 1..1440, "Snooze length"),
                         snoozeLimit = limit.takeIf { it.isNotBlank() }?.let { number(it, 0..1000, "Snooze limit") },
@@ -161,6 +213,11 @@ internal fun NagEditor(nag: Nag, onDismiss: () -> Unit, clock: () -> Long = Syst
             updateSlot(editingSlot, minute * DAY_MASK_SIZE + value % DAY_MASK_SIZE)
         }
     }
+    if (editingWindow != 0) {
+        TimeDialog(if (editingWindow == 1) windowStart else windowEnd, { editingWindow = 0 }) { minute ->
+            if (editingWindow == 1) windowStart = minute else windowEnd = minute
+        }
+    }
     if (pickTime) {
         TimeDialog(local.hour * 60 + local.minute, { pickTime = false }) { minute ->
             startsAt = local.toLocalDate().atTime(minute / 60, minute % 60).atZone(zone).toInstant().toEpochMilli()
@@ -170,7 +227,7 @@ internal fun NagEditor(nag: Nag, onDismiss: () -> Unit, clock: () -> Long = Syst
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TimeDialog(minute: Int, dismiss: () -> Unit, select: (Int) -> Unit) {
+internal fun TimeDialog(minute: Int, dismiss: () -> Unit, select: (Int) -> Unit) {
     val time = rememberTimePickerState(initialHour = minute / 60, initialMinute = minute % 60,
         is24Hour = android.text.format.DateFormat.is24HourFormat(androidx.compose.ui.platform.LocalContext.current))
     AlertDialog(onDismissRequest = dismiss, title = { Text("Select time") },
@@ -182,7 +239,8 @@ private fun TimeDialog(minute: Int, dismiss: () -> Unit, select: (Int) -> Unit) 
 
 @Composable
 internal fun SettingsContent(quiet: QuietHours?, notifications: Boolean, exact: Boolean,
-    onNotifications: () -> Unit, onExact: () -> Unit, onSave: (QuietHours?) -> Unit) {
+    onNotifications: () -> Unit, onExact: () -> Unit, onSave: (QuietHours?) -> Unit,
+    tags: List<ListTag> = emptyList(), lists: List<TaskList> = emptyList(), onTag: (ListTag?) -> Unit = {}) {
     var enabled by rememberSaveable { mutableStateOf(quiet != null) }
     var from by rememberSaveable { mutableStateOf(timeText(quiet?.start ?: 1320)) }
     var to by rememberSaveable { mutableStateOf(timeText(quiet?.end ?: 420)) }
@@ -213,20 +271,21 @@ internal fun SettingsContent(quiet: QuietHours?, notifications: Boolean, exact: 
                 if (!enabled) null else QuietHours(minuteOfDay(from), minuteOfDay(to)).also {
                     require(it.start != it.end) { "Choose different start and end times" }
                 }
-            }.onSuccess(onSave).onFailure { error = it.message }
+            }.onSuccess { error = null; onSave(it) }.onFailure { error = it.message }
         }) { Text("Save quiet hours") }
+        TagSettings(tags, lists, onTag)
     }
 }
 
 @Composable
-private fun Field(label: String, value: String, onChange: (String) -> Unit,
+internal fun Field(label: String, value: String, onChange: (String) -> Unit,
     help: String? = null, singleLine: Boolean = true) {
     OutlinedTextField(value, onChange, Modifier.fillMaxWidth(), label = { Text(label) },
         supportingText = help?.let { { Text(it) } }, singleLine = singleLine)
 }
 
 @Composable
-private fun <T> Choice(label: String, selected: T, choices: List<T>, select: (T) -> Unit, name: (T) -> String) {
+internal fun <T> Choice(label: String, selected: T, choices: List<T>, select: (T) -> Unit, name: (T) -> String) {
     var expanded by remember { mutableStateOf(false) }
     Column {
         Text(label, style = MaterialTheme.typography.labelLarge)

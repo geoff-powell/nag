@@ -3,10 +3,22 @@ package com.greenmiststudios.nag
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
+import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffoldDefaults
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextDecoration
@@ -16,37 +28,49 @@ import com.greenmiststudios.nag.core.NagState
 import com.greenmiststudios.nag.core.Repeat
 import kotlinx.datetime.TimeZone
 
-internal enum class NagPage { Nags, Settings, Locks }
+// Each page is a section in the navigation bar or rail.
+internal enum class NagPage(val icon: ImageVector) {
+    Nags(Icons.Filled.Notifications),
+    Lists(Icons.AutoMirrored.Filled.List),
+    Locks(Icons.Filled.Lock),
+    Settings(Icons.Filled.Settings),
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun NagScaffold(page: NagPage, snackbar: SnackbarHostState, onLocks: () -> Unit,
-    onSettings: () -> Unit, onNags: () -> Unit, onNewNag: () -> Unit, content: @Composable () -> Unit) {
-    Scaffold(snackbarHost = { SnackbarHost(snackbar) }, topBar = {
-        TopAppBar(title = { Text(page.name) }, actions = {
-            if (page == NagPage.Nags) {
-                TextButton(onClick = onLocks) { Text("Locks") }
-                TextButton(onClick = onSettings) { Text("Settings") }
-            } else TextButton(onClick = onNags) { Text("Nags") }
-        })
-    }, floatingActionButton = {
-        if (page == NagPage.Nags) ExtendedFloatingActionButton(onClick = onNewNag,
-            text = { Text("New nag") }, icon = { Text("+") })
-    }) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) { content() }
+internal fun NagScaffold(page: NagPage, snackbar: SnackbarHostState, onPage: (NagPage) -> Unit,
+    onNewNag: () -> Unit, onNewList: () -> Unit = {},
+    layoutType: NavigationSuiteType = NavigationSuiteScaffoldDefaults.calculateFromAdaptiveInfo(
+        currentWindowAdaptiveInfo()),
+    content: @Composable () -> Unit) {
+    NavigationSuiteScaffold(navigationSuiteItems = {
+        NagPage.entries.forEach { section ->
+            item(selected = section == page, onClick = { onPage(section) },
+                icon = { Icon(section.icon, contentDescription = null) }, label = { Text(section.name) })
+        }
+    }, layoutType = layoutType) {
+        Scaffold(snackbarHost = { SnackbarHost(snackbar) }, topBar = {
+            TopAppBar(title = { Text(page.name) })
+        }, floatingActionButton = {
+            if (page == NagPage.Nags) ExtendedFloatingActionButton(onClick = onNewNag,
+                text = { Text("New nag") }, icon = { Icon(Icons.Filled.Add, contentDescription = null) })
+            if (page == NagPage.Lists) ExtendedFloatingActionButton(onClick = onNewList,
+                text = { Text("New list") }, icon = { Icon(Icons.Filled.Add, contentDescription = null) })
+        }) { padding ->
+            Box(Modifier.fillMaxSize().padding(padding)) { content() }
+        }
     }
 }
 
 @Composable
 internal fun NagPaneLayout(hasSelection: Boolean, list: @Composable (Modifier) -> Unit,
     detail: @Composable () -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val wide = maxWidth >= 720.dp
-        Row(Modifier.fillMaxSize()) {
-            if (wide || !hasSelection) list(Modifier.weight(1f))
-            if (wide && hasSelection) VerticalDivider()
-            if (hasSelection) Column(Modifier.weight(1f)) { detail() }
-        }
+    // Window width, not slot width: the navigation rail takes ~80dp from the content slot.
+    val wide = LocalConfiguration.current.screenWidthDp >= 720
+    Row(Modifier.fillMaxSize()) {
+        if (wide || !hasSelection) list(Modifier.weight(1f))
+        if (wide && hasSelection) VerticalDivider()
+        if (hasSelection) Column(Modifier.weight(1f)) { detail() }
     }
 }
 
@@ -81,7 +105,8 @@ internal fun NagList(modifier: Modifier, state: NagState, selected: String?, now
                         if (nag.completed) TextDecoration.LineThrough else null) },
                         supportingContent = {
                             if (nag.notes.isNotBlank()) Text(nag.notes, maxLines = 2)
-                            Text(status(nag, now, zone))
+                            Text(status(nag, now, zone, state.suppressed(nag)) +
+                                (state.listFor(nag)?.let { " · ☑️ ${it.done}/${it.total}" } ?: ""))
                         },
                         leadingContent = if (nag.archived) null else {
                             {

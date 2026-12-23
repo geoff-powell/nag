@@ -100,6 +100,7 @@ struct SettingsView: View {
 
                 Section {
                     NavigationLink("Unlock keys") { KeysView() }
+                    NavigationLink("Tags") { TagsView() }
                     NavigationLink("Weekly review") { WeeklyReviewView() }
                 } footer: {
                     Text("Your completion history for the weekly review syncs with Nag on your Mac through iCloud.")
