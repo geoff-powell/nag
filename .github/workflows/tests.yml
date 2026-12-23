@@ -20,7 +20,8 @@ permissions:
 jobs:
   test:
     name: Test and build
-    runs-on: macos-latest
+    # Hosted macos-latest jobs often go unassigned for 15 minutes and get cancelled, so use the larger runner.
+    runs-on: xcode-27
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
