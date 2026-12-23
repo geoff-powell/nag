@@ -356,7 +356,8 @@ class MainActivity : ComponentActivity() {
                                 externalId = null, listId = null))
                         },
                         onDelete = { deletion = current },
-                        list = state.listFor(current), onOpenList = { current.listId?.let(::openList) })
+                        list = state.listFor(current), suppressed = state.suppressed(current),
+                        onOpenList = { current.listId?.let(::openList) })
                 })
             }
         }
@@ -438,7 +439,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-internal fun status(nag: Nag, now: Long, zone: TimeZone): String {
+internal fun status(nag: Nag, now: Long, zone: TimeZone, suppressed: Boolean = false): String {
     fun relative(time: Long) = DateUtils.getRelativeTimeSpanString(time, now, DateUtils.MINUTE_IN_MILLIS)
     fun elapsed(since: Long): String {
         val minutes = ((now - since) / 60_000).coerceAtLeast(0)
@@ -449,10 +450,14 @@ internal fun status(nag: Nag, now: Long, zone: TimeZone): String {
     val completed = nag.lastCompleted
     return when {
         nag.archived -> "Archived"
+        suppressed && !nag.completed -> "List done, reminders paused"
         nag.completed -> completed?.let { "Done ${relative(it)}" } ?: "Done"
         snoozed != null && snoozed > now -> "Snoozed until ${localTime(snoozed, java.time.ZoneId.of(zone.id))}"
         started != null -> "Started ${elapsed(started)} ago" +
             if (now < started + nag.workMinutes * 60_000L) "" else " / checking in"
+        nag.due <= now && nag.window?.contains(now, zone) == false &&
+            nag.window?.instances(now, zone)?.firstOrNull() != null ->
+            "Outside its hours · back ${relative(nag.window!!.instances(now, zone).first().start)}"
         nag.due <= now -> {
             val due = if (now - nag.due < 60_000) "Due now" else "Overdue ${elapsed(nag.due)}"
             val remaining = nag.snoozeLimit?.let { (it - nag.snoozes).coerceAtLeast(0) }
@@ -473,14 +478,14 @@ private fun sameLocalDay(first: Long, second: Long, zone: TimeZone): Boolean {
 internal fun NagDetail(nag: Nag, now: Long, zone: TimeZone, onEdit: () -> Unit,
     onShare: () -> Unit, onDone: () -> Unit, onStart: () -> Unit, onSnooze: (Int) -> Unit,
     onReopen: () -> Unit, onArchive: () -> Unit, onDuplicate: () -> Unit, onDelete: () -> Unit,
-    list: TaskList? = null, onOpenList: () -> Unit = {}) {
+    list: TaskList? = null, suppressed: Boolean = false, onOpenList: () -> Unit = {}) {
     val context = LocalContext.current
     var snoozeMenu by remember(nag.id) { mutableStateOf(false) }
     var moreMenu by remember(nag.id) { mutableStateOf(false) }
     LazyColumn(contentPadding = PaddingValues(24.dp, 16.dp, 24.dp, 96.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Text(nag.title, style = MaterialTheme.typography.headlineMedium) }
-        item { Text(status(nag, now, zone)) }
+        item { Text(status(nag, now, zone, suppressed)) }
         nag.window?.let { window -> item { Text(window.summary(::timeText)) } }
         if (nag.notes.isNotBlank()) item { Text(nag.notes) }
         if (list != null) item {

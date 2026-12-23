@@ -34,12 +34,13 @@ class NagWindowTest {
     }
 
     @Test
-    fun lateDeliveryStillFiresTheEndOfWindowSlot() {
+    fun lateDeliveryPastTheEndSkipsToTheNextInstance() {
         val nag = windowed().copy(lastAlert = at("2026-01-05T16:30:00Z"))
-        val late = at("2026-01-05T17:00:01Z")
-        assertEquals(late, nag.reminder(late, null, utc))
-        val after = nag.copy(lastAlert = at("2026-01-05T17:00:00Z")).reminder(late, null, utc)
-        assertEquals(at("2026-01-06T09:30:00Z"), after)
+        val tuesday = at("2026-01-06T09:30:00Z")
+        assertEquals(tuesday, nag.reminder(at("2026-01-05T17:00:30Z"), null, utc))
+        assertEquals(tuesday, nag.reminder(at("2026-01-05T17:00:01Z"), null, utc))
+        val after = nag.copy(lastAlert = at("2026-01-05T17:00:00Z")).reminder(at("2026-01-05T17:00:01Z"), null, utc)
+        assertEquals(tuesday, after)
     }
 
     @Test

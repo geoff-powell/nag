@@ -277,6 +277,8 @@ public struct NagTask: Codable, Hashable, Identifiable, Sendable {
     public var link: URL?
     /// The task list this nag reminds you about.
     public var listID: UUID?
+    /// When `listID` last changed, so a merge can tell a newer unlink from a stale link.
+    public var listLinkChangedAt: Date?
     /// Reminds every few minutes inside a daily window instead of at set times. Only used with `.custom`,
     /// whose `times` hold the window start so older builds still nag once a day.
     public var window: NagWindow?
@@ -329,7 +331,7 @@ public struct NagTask: Codable, Hashable, Identifiable, Sendable {
         case id, title, notes, createdAt, updatedAt, startAt, repeatRule, repeatKind, repeatEvery, monthDay, times, style, proof
         case completedAt, lastCompletedAt, snoozedUntil, startedAt, snoozeCount
         case completionUndo, undoneCompletionAt, archiveStatus
-        case source, externalID, link, listID, window
+        case source, externalID, link, listID, listLinkChangedAt, window
     }
 
     public init(from decoder: any Decoder) throws {
@@ -363,6 +365,7 @@ public struct NagTask: Codable, Hashable, Identifiable, Sendable {
         externalID = try c.decodeIfPresent(String.self, forKey: .externalID)
         link = try c.decodeIfPresent(URL.self, forKey: .link)
         listID = try c.decodeIfPresent(UUID.self, forKey: .listID)
+        listLinkChangedAt = try c.decodeIfPresent(Date.self, forKey: .listLinkChangedAt)
         window = (try? c.decodeIfPresent(NagWindow.self, forKey: .window)) ?? nil
     }
 
@@ -394,6 +397,7 @@ public struct NagTask: Codable, Hashable, Identifiable, Sendable {
         try c.encodeIfPresent(externalID, forKey: .externalID)
         try c.encodeIfPresent(link, forKey: .link)
         try c.encodeIfPresent(listID, forKey: .listID)
+        try c.encodeIfPresent(listLinkChangedAt, forKey: .listLinkChangedAt)
         try c.encodeIfPresent(window, forKey: .window)
     }
 }

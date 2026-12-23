@@ -163,7 +163,7 @@ internal fun ListDetail(list: TaskList, state: NagState, now: Long, zone: TimeZo
             OutlinedCard(onClick = { onOpenNag(nag.id) }, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("🔔 Nags you: ${repeatText(nag, javaZone)}", style = MaterialTheme.typography.titleSmall)
-                    Text(if (state.suppressed(nag)) "List done, reminders paused" else status(nag, now, zone),
+                    Text(status(nag, now, zone, state.suppressed(nag)),
                         style = MaterialTheme.typography.bodySmall)
                 }
             }

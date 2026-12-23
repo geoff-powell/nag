@@ -156,13 +156,13 @@ data class Nag(
     // Escalation inside a window is measured from the instance start; fires past the instance end are dropped.
     private fun windowReminder(window: NagWindow, now: Long, quiet: QuietHours?, zone: TimeZone): Long? {
         val resume = maxOf(snoozed ?: 0L, started?.plus(workMinutes * 60_000L) ?: 0L)
-        return window.instances(maxOf(due, now - DELIVERY_GRACE), zone).firstNotNullOfOrNull { instance ->
+        return window.instances(maxOf(due, now), zone).firstNotNullOfOrNull { instance ->
             val first = maxOf(instance.start, resume)
             val alert = lastAlert?.takeIf { it >= instance.start }
             val next = if (alert == null) first
                 else maxOf(first, alert + delay(alert - instance.start, window.intervalMinutes))
             val candidate = maxOf(next, now).let { quiet?.defer(it, zone) ?: it }
-            candidate.takeIf { next <= instance.end && it <= instance.end + DELIVERY_GRACE }
+            candidate.takeIf { it <= instance.end }
         }
     }
 
@@ -176,8 +176,6 @@ data class Nag(
         }
     }
 }
-
-private const val DELIVERY_GRACE = 60_000L
 
 @Serializable
 data class NagState(

@@ -59,11 +59,13 @@ public enum NagAlarmSync {
                       )
                 else { return nil }
                 let fireAt = quietHours.nextAllowed(after: max(date, now.addingTimeInterval(3)), calendar: calendar)
-                if let window = task.activeWindow, window.instance(containing: fireAt, calendar: calendar) == nil {
-                    return nil
+                var occurrence = task.startAt
+                if let window = task.activeWindow {
+                    guard let instance = window.instance(containing: fireAt, calendar: calendar) else { return nil }
+                    occurrence = instance.start
                 }
                 return (task.id, Request(
-                    occurrence: task.startAt, start: start, mode: task.style.alarmMode,
+                    occurrence: occurrence, start: start, mode: task.style.alarmMode,
                     date: date, title: task.title, canSnooze: (task.snoozesLeft ?? 1) > 0
                 ))
             })

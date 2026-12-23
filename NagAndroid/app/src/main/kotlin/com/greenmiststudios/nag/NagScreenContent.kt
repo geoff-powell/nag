@@ -105,7 +105,7 @@ internal fun NagList(modifier: Modifier, state: NagState, selected: String?, now
                         if (nag.completed) TextDecoration.LineThrough else null) },
                         supportingContent = {
                             if (nag.notes.isNotBlank()) Text(nag.notes, maxLines = 2)
-                            Text(status(nag, now, zone) +
+                            Text(status(nag, now, zone, state.suppressed(nag)) +
                                 (state.listFor(nag)?.let { " · ☑️ ${it.done}/${it.total}" } ?: ""))
                         },
                         leadingContent = if (nag.archived) null else {

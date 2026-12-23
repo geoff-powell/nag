@@ -283,6 +283,7 @@ extension NagState {
         deletedLists[id.uuidString] = now
         for index in tasks.indices where tasks[index].listID == id {
             tasks[index].listID = nil
+            tasks[index].listLinkChangedAt = now
             tasks[index].updatedAt = now
         }
     }
@@ -293,23 +294,30 @@ extension NagState {
         if let listID {
             for index in tasks.indices where tasks[index].listID == listID && tasks[index].id != taskID {
                 tasks[index].listID = nil
+                tasks[index].listLinkChangedAt = now
                 tasks[index].updatedAt = now
             }
         }
         guard let index = tasks.firstIndex(where: { $0.id == taskID }), tasks[index].listID != listID else { return }
         tasks[index].listID = listID
+        tasks[index].listLinkChangedAt = now
         tasks[index].updatedAt = now
     }
 
     /// After a merge, keeps one nag per list: the latest update wins (tie: higher ID). Others are
-    /// unlinked without touching `updatedAt`, so every device resolves it the same way.
+    /// unlinked with `listLinkChangedAt` set to the winner's `updatedAt` (not the clock), so every
+    /// device resolves it identically and the unlink beats stale linked copies in a merge.
     public mutating func resolveListLinkConflicts() {
         let byList = Dictionary(grouping: tasks.indices.filter { tasks[$0].listID != nil }) { tasks[$0].listID! }
         for indices in byList.values where indices.count > 1 {
             let keep = indices.max {
                 (tasks[$0].updatedAt, tasks[$0].id.uuidString) < (tasks[$1].updatedAt, tasks[$1].id.uuidString)
             }!
-            for index in indices where index != keep { tasks[index].listID = nil }
+            let stamp = tasks[keep].updatedAt
+            for index in indices where index != keep {
+                tasks[index].listID = nil
+                tasks[index].listLinkChangedAt = stamp
+            }
         }
     }
 
@@ -317,6 +325,7 @@ extension NagState {
     public mutating func unlinkList(_ listID: UUID, at now: Date) {
         for index in tasks.indices where tasks[index].listID == listID {
             tasks[index].listID = nil
+            tasks[index].listLinkChangedAt = now
             tasks[index].updatedAt = now
         }
     }

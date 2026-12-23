@@ -28,7 +28,13 @@ extension NagWindow {
         guard weekdays.contains(calendar.component(.weekday, from: day)),
               let start = calendar.date(bySettingHour: startMinute / 60, minute: startMinute % 60, second: 0, of: day)
         else { return nil }
-        return DateInterval(start: start, duration: TimeInterval(durationMinutes * 60))
+        // Build the end from local wall-clock time so DST nights end at the chosen time.
+        let endDay = endMinute < startMinute ? calendar.date(byAdding: .day, value: 1, to: day) : day
+        guard let endDay,
+              let end = calendar.date(bySettingHour: endMinute / 60, minute: endMinute % 60, second: 0, of: endDay),
+              end > start
+        else { return nil }
+        return DateInterval(start: start, end: end)
     }
 
     /// The window `date` falls in, end included. A window that runs past midnight belongs to the day it
