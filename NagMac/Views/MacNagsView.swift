@@ -3,12 +3,13 @@ import SwiftUI
 
 struct MacNagsView: View {
     @Environment(MacModel.self) private var model
+    @Environment(\.fixedNow) private var fixedNow
     @State private var editing: MacTaskEditorItem?
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
             // The tick's date can be up to 30s old when a change re-renders the list.
-            let now = max(context.date, .now)
+            let now = fixedNow ?? max(context.date, .now)
             let groups = MacNagGroups(state: model.state, now: now, calendar: model.calendar)
             List {
                 section("Now", groups.now, now: now)
@@ -175,7 +176,7 @@ private struct MacNagRow: View {
 
     private var baseStatus: String {
         if task.isArchived { return "Archived" }
-        if task.isFinished, let at = task.completedAt { return "Done \(at.formatted(.relative(presentation: .named)))" }
+        if task.isFinished, let at = task.completedAt { return "Done \(at.relative(to: now))" }
         if task.isSnoozed(at: now), let until = task.snoozedUntil {
             return "Snoozed until \(until.formatted(date: .omitted, time: .shortened))"
         }
@@ -188,8 +189,8 @@ private struct MacNagRow: View {
             let left = task.snoozesLeft.map { " · \($0) snooze\($0 == 1 ? "" : "s") left" } ?? ""
             return (overdue < 60 ? "Due now" : "Overdue \(NagFormat.duration(overdue))") + left
         }
-        if done { return "Done today · next \(task.startAt.formatted(.relative(presentation: .named)))" }
-        return "Starts \(task.startAt.formatted(.relative(presentation: .named)))"
+        if done { return "Done today · next \(task.startAt.relative(to: now))" }
+        return "Starts \(task.startAt.relative(to: now))"
     }
 }
 

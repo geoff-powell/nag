@@ -5,13 +5,14 @@ import UniformTypeIdentifiers
 
 struct MacLocksView: View {
     @Environment(MacModel.self) private var model
+    @Environment(\.fixedNow) private var fixedNow
     @State private var editing: MacLockEditorItem?
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 15)) { context in
             List {
                 ForEach(model.state.profiles) { profile in
-                    MacLockRow(profile: profile, now: context.date) { editing = .edit(profile) }
+                    MacLockRow(profile: profile, now: fixedNow ?? context.date) { editing = .edit(profile) }
                 }
             }
             .overlay {

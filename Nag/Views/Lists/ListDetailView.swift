@@ -6,6 +6,7 @@ struct ListDetailView: View {
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.fixedNow) private var fixedNow
     @State private var newItem = ""
     @State private var showDone = true
     @State private var editing = false
@@ -42,7 +43,7 @@ struct ListDetailView: View {
 
             Section {
                 ForEach(list.openItems) { item in
-                    ItemRow(item: item) { model.setItem(item.id, inList: list.id, done: true) }
+                    ItemRow(item: item, now: now) { model.setItem(item.id, inList: list.id, done: true) }
                         .swipeActions { deleteButton(item, list: list) }
                 }
                 .onMove { source, destination in
@@ -65,7 +66,7 @@ struct ListDetailView: View {
             if !list.doneItems.isEmpty {
                 Section(isExpanded: $showDone.animation(Motion.list)) {
                     ForEach(list.doneItems) { item in
-                        ItemRow(item: item) { model.setItem(item.id, inList: list.id, done: false) }
+                        ItemRow(item: item, now: now) { model.setItem(item.id, inList: list.id, done: false) }
                             .swipeActions { deleteButton(item, list: list) }
                     }
                 } header: {
@@ -118,7 +119,7 @@ struct ListDetailView: View {
                         .foregroundStyle(.orange)
                         .frame(width: 28)
                     VStack(alignment: .leading, spacing: Space.xxs) {
-                        Text(NagReminderLabel.sentence(nag, calendar: model.calendar))
+                        Text(NagReminderLabel.sentence(nag, now: now, calendar: model.calendar))
                             .foregroundStyle(.primary)
                         Text(nextLabel(nag, list: list))
                             .font(.caption)
@@ -139,9 +140,11 @@ struct ListDetailView: View {
 
     private func nextLabel(_ nag: NagTask, list: TaskList) -> String {
         if model.state.isSuppressed(nag) { return "Quiet until something's open again" }
-        if nag.isOutstanding(at: .now) { return "Due now" }
-        return "Next: \(nag.startAt.formatted(.relative(presentation: .named)))"
+        if nag.isOutstanding(at: now) { return "Due now" }
+        return "Next: \(nag.startAt.relative(to: now))"
     }
+
+    private var now: Date { fixedNow ?? .now }
 
     private func deleteButton(_ item: TaskItem, list: TaskList) -> some View {
         Button("Delete", systemImage: "trash", role: .destructive) {
@@ -160,6 +163,7 @@ struct ListDetailView: View {
 
 private struct ItemRow: View {
     let item: TaskItem
+    let now: Date
     let toggle: () -> Void
 
     var body: some View {
@@ -190,9 +194,11 @@ private struct ItemRow: View {
 
     private func completedLabel(_ date: Date) -> String {
         let calendar = Calendar.current
-        if calendar.isDateInToday(date) { return "Today" }
-        if calendar.isDateInYesterday(date) { return "Yesterday" }
-        if let days = calendar.dateComponents([.day], from: date, to: .now).day, days < 7 {
+        if calendar.isDate(date, inSameDayAs: now) { return "Today" }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
+            return "Yesterday"
+        }
+        if let days = calendar.dateComponents([.day], from: date, to: now).day, days < 7 {
             return date.formatted(.dateTime.weekday(.abbreviated))
         }
         return date.formatted(.dateTime.month(.abbreviated).day())

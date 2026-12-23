@@ -4,6 +4,7 @@ import SwiftUI
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(Router.self) private var router
+    @Environment(\.fixedNow) private var fixedNow
 
     var body: some View {
         @Bindable var router = router
@@ -11,7 +12,7 @@ struct RootView: View {
             Tab("Nags", systemImage: "bell.badge.fill", value: Router.Tab.nags) {
                 NagListView()
             }
-            .badge(model.outstandingCount)
+            .badge(model.outstandingCount(at: fixedNow ?? .now))
 
             Tab("Lists", systemImage: "checklist", value: Router.Tab.lists) {
                 ListsView()
