@@ -1,0 +1,86 @@
+{
+  "rule": "quietHours",
+  "zone": "America/New_York",
+  "description": "Whether `at` falls in quiet hours, and the earliest moment a nag may go off (`at` itself when it isn't quiet). Minutes are minutes after local midnight.",
+  "cases": [
+    {
+      "name": "late evening inside an overnight window",
+      "input": { "enabled": true, "startMinute": 1320, "endMinute": 480, "at": "2026-01-15T23:30:00-05:00" },
+      "expect": { "quiet": true, "nextAllowed": "2026-01-16T08:00:00-05:00" }
+    },
+    {
+      "name": "early morning inside an overnight window",
+      "input": { "enabled": true, "startMinute": 1320, "endMinute": 480, "at": "2026-01-15T07:59:00-05:00" },
+      "expect": { "quiet": true, "nextAllowed": "2026-01-15T08:00:00-05:00" }
+    },
+    {
+      "name": "the end minute isn't quiet",
+      "input": { "enabled": true, "startMinute": 1320, "endMinute": 480, "at": "2026-01-15T08:00:00-05:00" },
+      "expect": { "quiet": false, "nextAllowed": "2026-01-15T08:00:00-05:00" }
+    },
+    {
+      "name": "the start minute is quiet",
+      "input": { "enabled": true, "startMinute": 1320, "endMinute": 480, "at": "2026-01-15T22:00:00-05:00" },
+      "expect": { "quiet": true, "nextAllowed": "2026-01-16T08:00:00-05:00" }
+    },
+    {
+      "name": "just before an overnight window",
+      "input": { "enabled": true, "startMinute": 1320, "endMinute": 480, "at": "2026-01-15T21:59:00-05:00" },
+      "expect": { "quiet": false, "nextAllowed": "2026-01-15T21:59:00-05:00" }
+    },
+    {
+      "name": "inside a same-day window",
+      "input": { "enabled": true, "startMinute": 780, "endMinute": 1020, "at": "2026-01-15T13:00:00-05:00" },
+      "expect": { "quiet": true, "nextAllowed": "2026-01-15T17:00:00-05:00" }
+    },
+    {
+      "name": "after a same-day window",
+      "input": { "enabled": true, "startMinute": 780, "endMinute": 1020, "at": "2026-01-15T23:00:00-05:00" },
+      "expect": { "quiet": false, "nextAllowed": "2026-01-15T23:00:00-05:00" }
+    },
+    {
+      "name": "equal start and end turns quiet hours off",
+      "input": { "enabled": true, "startMinute": 480, "endMinute": 480, "at": "2026-01-15T08:00:00-05:00" },
+      "expect": { "quiet": false, "nextAllowed": "2026-01-15T08:00:00-05:00" }
+    },
+    {
+      "name": "disabled quiet hours",
+      "input": { "enabled": false, "startMinute": 1320, "endMinute": 480, "at": "2026-01-15T23:00:00-05:00" },
+      "expect": { "quiet": false, "nextAllowed": "2026-01-15T23:00:00-05:00" },
+      "skip": { "kotlin": "QuietHours has no enabled flag; a null QuietHours means off." }
+    },
+    {
+      "name": "a window that starts on the half hour",
+      "input": { "enabled": true, "startMinute": 1350, "endMinute": 435, "at": "2026-01-15T22:15:00-05:00" },
+      "expect": { "quiet": false, "nextAllowed": "2026-01-15T22:15:00-05:00" },
+      "skip": { "csharp": "Quiet hours are whole hours." }
+    },
+    {
+      "name": "a window that ends on a quarter hour",
+      "input": { "enabled": true, "startMinute": 1350, "endMinute": 435, "at": "2026-01-15T07:10:00-05:00" },
+      "expect": { "quiet": true, "nextAllowed": "2026-01-15T07:15:00-05:00" },
+      "skip": { "csharp": "Quiet hours are whole hours." }
+    },
+    {
+      "name": "an end time skipped by spring forward",
+      "note": "Characterized from Swift. 02:30 doesn't exist on 8 March 2026; Foundation resolves it to 03:00.",
+      "input": { "enabled": true, "startMinute": 60, "endMinute": 150, "at": "2026-03-08T01:45:00-05:00" },
+      "expect": { "quiet": true, "nextAllowed": "2026-03-08T03:00:00-04:00" },
+      "skip": { "csharp": "Quiet hours are whole hours." },
+      "divergence": { "kotlin": "kotlinx-datetime moves a time in the gap forward by the gap's length: 03:30." }
+    },
+    {
+      "name": "an overnight window across spring forward",
+      "input": { "enabled": true, "startMinute": 1320, "endMinute": 480, "at": "2026-03-07T23:00:00-05:00" },
+      "expect": { "quiet": true, "nextAllowed": "2026-03-08T08:00:00-04:00" }
+    },
+    {
+      "name": "the second 01:15 when clocks fall back",
+      "note": "01:15 happens twice on 1 November 2026. Quiet hours should end at the next 01:30, 15 minutes later.",
+      "input": { "enabled": true, "startMinute": 1320, "endMinute": 90, "at": "2026-11-01T01:15:00-05:00" },
+      "expect": { "quiet": true, "nextAllowed": "2026-11-01T01:30:00-05:00" },
+      "skip": { "csharp": "Quiet hours are whole hours." },
+      "divergence": { "swift": "nextAllowed resolves 01:30 to the first (EDT) 01:30, which has passed, then adds a day: quiet until 01:30 on 2 November.", "kotlin": "defer() resolves the window's end to the first (EDT) 01:30, which has passed, so the second 01:15 isn't quiet." }
+    }
+  ]
+}

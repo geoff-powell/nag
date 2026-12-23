@@ -1,0 +1,70 @@
+{
+  "rule": "snooze",
+  "description": "Whether a nag can be snoozed at `now`, and its snooze state after the action. `action` is `snooze` or `complete`. maxSnoozes null means unlimited.",
+  "cases": [
+    {
+      "name": "a due nag snoozes for its snooze length",
+      "input": { "now": "2026-03-02T12:00:00Z", "startAt": "2026-03-02T11:00:00Z", "repeat": "once", "finished": false, "archived": false, "maxSnoozes": 3, "snoozeCount": 0, "snoozedUntil": null, "snoozeMinutes": 10, "action": "snooze" },
+      "expect": { "canSnooze": true, "snoozeCount": 1, "snoozedUntil": "2026-03-02T12:10:00Z" }
+    },
+    {
+      "name": "a one-minute snooze",
+      "input": { "now": "2026-03-02T12:00:00Z", "startAt": "2026-03-02T12:00:00Z", "repeat": "once", "finished": false, "archived": false, "maxSnoozes": 3, "snoozeCount": 2, "snoozedUntil": null, "snoozeMinutes": 1, "action": "snooze" },
+      "expect": { "canSnooze": true, "snoozeCount": 3, "snoozedUntil": "2026-03-02T12:01:00Z" }
+    },
+    {
+      "name": "a nag that hasn't started can't be snoozed",
+      "input": { "now": "2026-03-02T12:00:00Z", "startAt": "2026-03-02T12:01:00Z", "repeat": "once", "finished": false, "archived": false, "maxSnoozes": 3, "snoozeCount": 0, "snoozedUntil": null, "snoozeMinutes": 10, "action": "snooze" },
+      "expect": { "canSnooze": false, "snoozeCount": 0, "snoozedUntil": null }
+    },
+    {
+      "name": "the last allowed snooze",
+      "input": { "now": "2026-03-02T12:00:00Z", "startAt": "2026-03-02T11:00:00Z", "repeat": "once", "finished": false, "archived": false, "maxSnoozes": 3, "snoozeCount": 2, "snoozedUntil": null, "snoozeMinutes": 10, "action": "snooze" },
+      "expect": { "canSnooze": true, "snoozeCount": 3, "snoozedUntil": "2026-03-02T12:10:00Z" }
+    },
+    {
+      "name": "no snoozes left",
+      "input": { "now": "2026-03-02T12:00:00Z", "startAt": "2026-03-02T11:00:00Z", "repeat": "once", "finished": false, "archived": false, "maxSnoozes": 3, "snoozeCount": 3, "snoozedUntil": "2026-03-02T11:50:00Z", "snoozeMinutes": 10, "action": "snooze" },
+      "expect": { "canSnooze": false, "snoozeCount": 3, "snoozedUntil": "2026-03-02T11:50:00Z" }
+    },
+    {
+      "name": "a zero allowance never snoozes",
+      "input": { "now": "2026-03-02T12:00:00Z", "startAt": "2026-03-02T11:00:00Z", "repeat": "once", "finished": false, "archived": false, "maxSnoozes": 0, "snoozeCount": 0, "snoozedUntil": null, "snoozeMinutes": 10, "action": "snooze" },
+      "expect": { "canSnooze": false, "snoozeCount": 0, "snoozedUntil": null }
+    },
+    {
+      "name": "an unlimited allowance keeps snoozing",
+      "input": { "now": "2026-03-02T12:00:00Z", "startAt": "2026-03-02T11:00:00Z", "repeat": "once", "finished": false, "archived": false, "maxSnoozes": null, "snoozeCount": 250, "snoozedUntil": null, "snoozeMinutes": 10, "action": "snooze" },
+      "expect": { "canSnooze": true, "snoozeCount": 251, "snoozedUntil": "2026-03-02T12:10:00Z" },
+      "skip": { "csharp": "MaxSnoozes is a required int between 0 and 100; there is no unlimited setting." }
+    },
+    {
+      "name": "snoozing again while snoozed restarts the snooze from now",
+      "input": { "now": "2026-03-02T12:00:00Z", "startAt": "2026-03-02T11:00:00Z", "repeat": "once", "finished": false, "archived": false, "maxSnoozes": 3, "snoozeCount": 1, "snoozedUntil": "2026-03-02T12:05:00Z", "snoozeMinutes": 10, "action": "snooze" },
+      "expect": { "canSnooze": true, "snoozeCount": 2, "snoozedUntil": "2026-03-02T12:10:00Z" },
+      "divergence": { "csharp": "Snooze() throws while a snooze is still running, so it can't be extended." }
+    },
+    {
+      "name": "a finished one-off can't be snoozed",
+      "input": { "now": "2026-03-02T12:00:00Z", "startAt": "2026-03-02T11:00:00Z", "repeat": "once", "finished": true, "archived": false, "maxSnoozes": 3, "snoozeCount": 0, "snoozedUntil": null, "snoozeMinutes": 10, "action": "snooze" },
+      "expect": { "canSnooze": false, "snoozeCount": 0, "snoozedUntil": null }
+    },
+    {
+      "name": "an archived nag can't be snoozed",
+      "input": { "now": "2026-03-02T12:00:00Z", "startAt": "2026-03-02T11:00:00Z", "repeat": "once", "finished": false, "archived": true, "maxSnoozes": 3, "snoozeCount": 0, "snoozedUntil": null, "snoozeMinutes": 10, "action": "snooze" },
+      "expect": { "canSnooze": false, "snoozeCount": 0, "snoozedUntil": null }
+    },
+    {
+      "name": "completing a repeating nag resets its snoozes",
+      "input": { "now": "2026-03-02T12:00:00Z", "startAt": "2026-03-02T11:00:00Z", "repeat": "daily", "finished": false, "archived": false, "maxSnoozes": 3, "snoozeCount": 2, "snoozedUntil": "2026-03-02T12:05:00Z", "snoozeMinutes": 10, "action": "complete" },
+      "expect": { "canSnooze": true, "snoozeCount": 0, "snoozedUntil": null },
+      "divergence": { "csharp": "Still snoozed beforehand, and Snooze() throws while a snooze is running." }
+    },
+    {
+      "name": "completing a one-off clears its snooze",
+      "input": { "now": "2026-03-02T12:00:00Z", "startAt": "2026-03-02T11:00:00Z", "repeat": "once", "finished": false, "archived": false, "maxSnoozes": 3, "snoozeCount": 1, "snoozedUntil": "2026-03-02T12:05:00Z", "snoozeMinutes": 10, "action": "complete" },
+      "expect": { "canSnooze": true, "snoozeCount": 0, "snoozedUntil": null },
+      "divergence": { "csharp": "Still snoozed beforehand, and Snooze() throws while a snooze is running." }
+    }
+  ]
+}
