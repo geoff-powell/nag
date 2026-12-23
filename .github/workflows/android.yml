@@ -3,9 +3,9 @@ name: Android
 on:
   push:
     branches: [main]
-    paths: ['NagAndroid/**', 'Config/Base.xcconfig', '.github/workflows/android.yml']
+    paths: ['NagAndroid/**', 'fixtures/**', 'Config/Base.xcconfig', '.github/workflows/android.yml']
   pull_request:
-    paths: ['NagAndroid/**', 'Config/Base.xcconfig', '.github/workflows/android.yml']
+    paths: ['NagAndroid/**', 'fixtures/**', 'Config/Base.xcconfig', '.github/workflows/android.yml']
   workflow_dispatch:
 
 concurrency:
