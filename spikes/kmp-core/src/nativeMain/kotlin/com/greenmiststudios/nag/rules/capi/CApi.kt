@@ -101,6 +101,34 @@ fun snooze(
     NAG_OK
 }
 
+/** Completes an occurrence, resetting its snoozes. Inputs and conventions match nag_snooze. */
+@HiddenFromObjC
+@CName("nag_complete")
+fun complete(
+    startAt: Long,
+    finished: Int,
+    archived: Int,
+    maxSnoozes: Int,
+    snoozeCount: Int,
+    snoozedUntil: Long,
+    outSnoozeCount: CPointer<IntVar>?,
+    outSnoozedUntil: CPointer<LongVar>?,
+): Int = guarded {
+    if (outSnoozeCount == null || outSnoozedUntil == null) return NAG_INVALID_ARGUMENT
+    val state = SnoozeState(
+        startAt = startAt,
+        finished = finished != 0,
+        archived = archived != 0,
+        maxSnoozes = maxSnoozes.takeIf { it >= 0 },
+        snoozeCount = snoozeCount,
+        snoozedUntil = snoozedUntil.takeIf { it != NAG_NO_TIME },
+    )
+    val next = SnoozeRules.completed(state)
+    outSnoozeCount.pointed.value = next.snoozeCount
+    outSnoozedUntil.pointed.value = next.snoozedUntil ?: NAG_NO_TIME
+    NAG_OK
+}
+
 /** 1 when the nag can be snoozed, 0 when it can't. */
 @HiddenFromObjC
 @CName("nag_can_snooze")

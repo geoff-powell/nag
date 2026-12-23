@@ -25,6 +25,11 @@ static partial class Native
         long startAt, int finished, int archived, int maxSnoozes, int snoozeCount, long snoozedUntil,
         long now, int minutes, out int snoozeCountAfter, out long snoozedUntilAfter);
 
+    [LibraryImport(Library, EntryPoint = "nag_complete")]
+    public static partial int Complete(
+        long startAt, int finished, int archived, int maxSnoozes, int snoozeCount, long snoozedUntil,
+        out int snoozeCountAfter, out long snoozedUntilAfter);
+
     [LibraryImport(Library, EntryPoint = "nag_snooze_json", StringMarshalling = StringMarshalling.Utf8)]
     private static partial IntPtr SnoozeJsonRaw(string request);
 

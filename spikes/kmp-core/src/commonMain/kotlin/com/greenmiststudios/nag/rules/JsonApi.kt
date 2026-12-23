@@ -12,7 +12,7 @@ object JsonApi {
     data class SnoozeRequest(val state: SnoozeState, val now: Long, val minutes: Int)
 
     @Serializable
-    data class SnoozeResponse(val allowed: Boolean = false, val state: SnoozeState? = null, val error: String? = null)
+    data class SnoozeResponse(val allowed: Boolean, val state: SnoozeState? = null, val error: String? = null)
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -22,7 +22,7 @@ object JsonApi {
             val next = SnoozeRules.snooze(parsed.state, parsed.now, parsed.minutes)
             SnoozeResponse(allowed = next != null, state = next ?: parsed.state)
         } catch (error: Exception) {
-            SnoozeResponse(error = error.message ?: error::class.simpleName)
+            SnoozeResponse(allowed = false, error = error.message ?: error::class.simpleName)
         }
         return json.encodeToString(response)
     }
