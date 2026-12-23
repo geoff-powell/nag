@@ -155,8 +155,17 @@ final class AppModel {
     }
 
     func reload() {
+        let previousListTitles = state.lists.map(\.title)
         state = store.load()
         buddy?.stateChanged(state)
+        refreshShortcutsIfListTitlesChanged(from: previousListTitles)
+    }
+
+    /// Siri phrases such as "Add to my packing list" name lists, so they need the current titles.
+    private func refreshShortcutsIfListTitlesChanged(from previousTitles: [String]) {
+        if state.lists.map(\.title) != previousTitles {
+            NagShortcuts.updateAppShortcutParameters()
+        }
     }
 
     /// Applies a change to the stored state, then syncs everything that depends on it.
@@ -177,10 +186,7 @@ final class AppModel {
             buddySharedSync?.reconcile()
         }
         buddy?.stateChanged(state)
-        // Siri phrases such as "Add to my packing list" name lists, so it needs the current titles.
-        if state.lists.map(\.title) != previousListTitles {
-            NagShortcuts.updateAppShortcutParameters()
-        }
+        refreshShortcutsIfListTitlesChanged(from: previousListTitles)
         sync()
     }
 

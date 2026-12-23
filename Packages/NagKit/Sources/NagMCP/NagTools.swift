@@ -371,7 +371,7 @@ public struct NagTools: Sendable {
         }
         if let text = arguments["list"]?.stringValue {
             switch state.findList(text) {
-            case .success(let list): lists = [list]
+            case .success(let list): lists = lists.filter { $0.id == list.id }
             case .failure(let error): return Self.failure(Self.message(error, kind: "list", text: text))
             }
         }
@@ -406,13 +406,20 @@ public struct NagTools: Sendable {
             return Self.failure("Pass the tasks to add as a list of strings.")
         }
         return withList(arguments) { list in
-            let saved = try NagActions.addListItems(tasks, listID: list.id, store: store, now: clock())
-            let added = saved.items.count - list.items.count
-            return "Added \(added == 1 ? "1 task" : "\(added) tasks") to “\(saved.title)”."
+            let (saved, added) = try NagActions.addListItems(tasks, listID: list.id, store: store, now: clock())
+            let skipped = tasks.count - added.count
+            let note = skipped > 0 ? " Skipped \(skipped) blank \(skipped == 1 ? "title" : "titles")." : ""
+            return "Added \(added.count == 1 ? "1 task" : "\(added.count) tasks") to “\(saved.title)”.\(note)"
         }
     }
 
     private func completeListTask(_ arguments: [String: JSONValue]) -> JSONValue {
+        if let value = arguments["done"], value != .null, value.boolValue == nil {
+            return Self.failure("Pass done as true or false.")
+        }
+        if let value = arguments["task"], value != .null, value.stringValue == nil {
+            return Self.failure("Name the task as a string.")
+        }
         let done = arguments["done"]?.boolValue ?? true
         let taskText = arguments["task"]?.stringValue
         return withList(arguments) { list in

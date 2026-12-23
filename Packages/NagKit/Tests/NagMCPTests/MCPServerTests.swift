@@ -337,6 +337,30 @@ struct ListToolTests {
         #expect(fixture.store.load().lists[0].openItems.map(\.title) == ["Mow"])
     }
 
+    @Test func completeRejectsMistypedArgumentsWithoutChangingTheList() {
+        let fixture = MCPFixture()
+        seeded(fixture)
+        let before = fixture.store.load().lists[0]
+        #expect(fixture.call("complete_list_task", ["list": "Weekend chores", "task": 123])["isError"] == true)
+        #expect(fixture.call("complete_list_task", ["list": "Weekend chores", "task": "Mow", "done": "false"])["isError"] == true)
+        #expect(fixture.store.load().lists[0] == before)
+    }
+
+    @Test func completeAnAlreadyDoneTaskIsAnError() {
+        let fixture = MCPFixture()
+        seeded(fixture)
+        fixture.call("complete_list_task", ["list": "Weekend chores", "task": "Mow"])
+        #expect(fixture.call("complete_list_task", ["list": "Weekend chores", "task": "Mow"])["isError"] == true)
+    }
+
+    @Test func listFilterAndTagCombine() {
+        let fixture = MCPFixture()
+        let (list, _) = seeded(fixture)
+        fixture.call("create_list", ["title": "Sprint", "tags": ["work"]])
+        let result = fixture.call("list_lists", ["tag": "work", "list": .string(list.id.uuidString)])
+        #expect(result["structuredContent"]?["count"] == 0)
+    }
+
     @Test func ambiguousNamesAskForMore() {
         let fixture = MCPFixture()
         fixture.call("create_list", ["title": "Work errands"])
