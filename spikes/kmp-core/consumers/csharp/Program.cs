@@ -47,9 +47,14 @@ foreach (var (name, input, expect) in Cases("snooze"))
             input.GetProperty("snoozeMinutes").GetInt32(), out int newCount, out long newUntil);
         if (status == Native.Ok) (count, until) = (newCount, newUntil);
     }
-    else (count, until) = (0, Native.NoTime);
+    else
+    {
+        status = Native.Complete(startAt, finished, archived, max, count, until, out int newCount, out long newUntil);
+        if (status == Native.Ok) (count, until) = (newCount, newUntil);
+    }
     bool statusOk = input.GetProperty("action").GetString() != "snooze"
-        || status == (expectedCan ? Native.Ok : Native.NotAllowed);
+        ? status == Native.Ok
+        : status == (expectedCan ? Native.Ok : Native.NotAllowed);
     bool ok = statusOk && canSnooze == (expectedCan ? 1 : 0)
         && count == expect.GetProperty("snoozeCount").GetInt32()
         && until == (Millis(expect, "snoozedUntil") ?? Native.NoTime);

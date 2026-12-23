@@ -68,6 +68,13 @@ class ConformanceTest {
             JsonApi.snooze("""{"state":{"startAt":0},"now":0,"minutes":10,"future":true}"""))
         assertTrue(JsonApi.snooze("""{"state":{"startAt":0},"now":0,"minutes":0}""").contains("\"error\""))
         assertTrue(JsonApi.snooze("not json").contains("\"error\""))
+        assertTrue(JsonApi.snooze("not json").contains("\"allowed\":false"))
+    }
+
+    @Test
+    fun jsonApiRefusedSnoozeReportsAllowedFalse() {
+        val output = JsonApi.snooze("""{"state":{"startAt":0,"finished":true},"now":0,"minutes":10}""")
+        assertTrue(output.contains("\"allowed\":false"), output)
     }
 
     private fun run(name: String, evaluate: (JsonObject) -> Map<String, Any?>) {

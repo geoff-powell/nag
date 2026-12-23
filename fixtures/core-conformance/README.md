@@ -33,7 +33,8 @@ behaviour was characterized rather than designed say so in their `note`.
 - `divergence`: a known behaviour difference, recorded rather than fixed. Each entry names the `fields`
   that differ and a `reason`. The runner still runs the case and reports what it got. The case is KNOWN
   only if the set of mismatched fields equals `fields`. It fails on any other mismatched field, and when
-  a declared field now matches, so the entry gets trimmed or removed.
+  a declared field now matches, so the entry gets trimmed or removed. An optional `actual` pins observed
+  values, and may include runner-reported keys that aren't in `expect`, such as `threw`.
 - Every `expect` key must be produced. Swift treats a missing key as a mismatch (`<key>: not produced`).
   The C# and Kotlin runners each declare, per rule, the fields they can't compute (C# has no
   `nextTighteningSeconds` or `nextAllowed`, for example). A missing key outside that set is a mismatch,

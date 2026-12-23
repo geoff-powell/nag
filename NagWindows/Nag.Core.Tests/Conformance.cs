@@ -62,7 +62,7 @@ static class Conformance
             object? startAt = error is null
                 ? new DateTimeOffset(reminder.Due, TimeZoneInfo.Local.GetUtcOffset(reminder.Due))
                 : "threw: " + error.Message;
-            return new() { ["finished"] = reminder.Finished, ["startAt"] = startAt };
+            return new() { ["finished"] = reminder.Finished, ["startAt"] = startAt, ["threw"] = error is not null };
         }));
         if (failures.Count > 0) throw new Exception(string.Join(Environment.NewLine, failures));
     }
