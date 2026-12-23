@@ -68,8 +68,8 @@
       "input": { "escalation": "steady", "baseSeconds": 0, "overdueSeconds": 0 },
       "expect": { "intervalSeconds": 60, "nextTighteningSeconds": null },
       "divergence": {
-        "csharp": { "fields": ["intervalSeconds"], "reason": "Steady returns IntervalMinutes unclamped (0). Validate() rejects 0 before it is stored." },
-        "kotlin": { "fields": ["intervalSeconds"], "reason": "Steady returns the base unclamped (0). Nothing validates interval." }
+        "csharp": { "fields": ["intervalSeconds"], "actual": { "intervalSeconds": 0 }, "reason": "Steady returns IntervalMinutes unclamped (0). Validate() rejects 0 before it is stored." },
+        "kotlin": { "fields": ["intervalSeconds"], "actual": { "intervalSeconds": 0 }, "reason": "Steady returns the base unclamped (0). Nothing validates interval." }
       }
     },
     {

@@ -87,7 +87,8 @@ memory-limited extensions and build time do matter.
 
 ## Time zones, daylight saving and clocks
 
-These rules apply whether or not code is shared. The fixtures encode them.
+These rules apply whether or not code is shared. The fixtures characterize current Swift behavior, record departures from these rules as
+divergences, and will move to rule 3 once the product decision is made.
 
 1. **Pass the clock and zone in.** Rules take `now` and a zone or calendar as parameters and never read
    the system clock or zone. Swift and Kotlin already do this. C# reads `TimeZoneInfo.Local` implicitly,
@@ -96,7 +97,7 @@ These rules apply whether or not code is shared. The fixtures encode them.
    are instants. A schedule keeps its anchor's local time of day and weekday separately from the
    current occurrence's instant. Swift deriving the time of day from the moving `startAt` is what
    causes its 02:30 to 03:00 drift.
-3. **Resolve gaps and overlaps the way RFC 5545 does.** A nonexistent local time uses the offset from
+3. **Resolve gaps and overlaps the way RFC 5545 does (proposed, pending product decision).** A nonexistent local time uses the offset from
    before the gap, so 02:30 becomes 03:30. A repeated local time uses the first occurrence. This matches
    kotlinx-datetime; C# matches it for the gap but takes the second 01:30. Swift's current 03:00 would change, which needs a
    product decision.

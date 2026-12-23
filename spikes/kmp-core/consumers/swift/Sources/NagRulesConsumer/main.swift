@@ -81,12 +81,25 @@ let json = JsonApi.shared.snooze(request: #"{"state":{"startAt":0},"now":0,"minu
 check("JSON snooze", json == #"{"allowed":true,"state":{"startAt":0,"snoozeCount":1,"snoozedUntil":600000}}"#, json)
 
 let mismatches = ManagedAtomicCounter()
-DispatchQueue.concurrentPerform(iterations: 16) { _ in
-    for i in 0..<20_000 {
-        let value = EscalationRules.shared.intervalSeconds(escalation: .relentless, baseSeconds: 900, overdueSeconds: Double(1800 * (i % 4)))
-        if value != [900, 450, 225, 112.5][i % 4] { mismatches.increment() }
+let ready = DispatchSemaphore(value: 0)
+let go = DispatchSemaphore(value: 0)
+let done = DispatchGroup()
+let threads = (0..<16).map { _ in
+    done.enter()
+    return Thread {
+        ready.signal()
+        go.wait()
+        for i in 0..<20_000 {
+            let value = EscalationRules.shared.intervalSeconds(escalation: .relentless, baseSeconds: 900, overdueSeconds: Double(1800 * (i % 4)))
+            if value != [900, 450, 225, 112.5][i % 4] { mismatches.increment() }
+        }
+        done.leave()
     }
 }
+threads.forEach { $0.start() }
+for _ in 0..<16 { ready.wait() }
+for _ in 0..<16 { go.signal() }
+done.wait()
 check("320,000 calls from 16 threads agree", mismatches.value == 0, "\(mismatches.value) mismatches")
 
 // One rough timing of each path, after warming up. Not a benchmark.

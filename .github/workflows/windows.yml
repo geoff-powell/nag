@@ -55,6 +55,8 @@ jobs:
       - name: Core regression checks in a daylight-saving zone
         run: |
           tzutil /s "Eastern Standard Time"
+          if ((tzutil /g) -ne 'Eastern Standard Time') { exit 1 }
+          $env:NAG_REQUIRE_CONFORMANCE = '1'
           dotnet run --project NagWindows/Nag.Core.Tests -c Release --no-build
 
   # Spike for issue #41: the Kotlin/Native prototype in spikes/kmp-core called from C# through P/Invoke.
