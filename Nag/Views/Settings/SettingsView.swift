@@ -103,7 +103,7 @@ struct SettingsView: View {
                     NavigationLink("Tags") { TagsView() }
                     NavigationLink("Weekly review") { WeeklyReviewView() }
                 } footer: {
-                    Text("Your completion history for the weekly review stays on this iPhone. It isn't synced.")
+                    Text("Your completion history for the weekly review syncs with Nag on your Mac through iCloud.")
                 }
 
                 Section {

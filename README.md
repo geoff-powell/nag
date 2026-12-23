@@ -344,9 +344,12 @@ normally. Turn on *Open at login* so locks survive a restart.
 **Keys.** NFC tags are identified by their hardware ID, and codes by their contents. Only a SHA-256
 hash is stored. Nag can print a fresh QR code for you, or use any barcode you already own.
 
-**Sync.** Only nags sync, through iCloud key-value storage. Locks and keys are specific to each device
-(app selections and NFC tags don't carry across). Edits merge last-writer-wins, except that a
-completion is never lost to an older edit from the other device.
+**Sync.** Nags, quiet hours and the completion history behind the weekly review sync through iCloud
+key-value storage. Locks and keys are specific to each device (app selections and NFC tags don't carry
+across). Edits merge last-writer-wins, except that a completion is never lost to an older edit from the
+other device. Each device publishes its completion history under its own key and merges in the others':
+the last 10 weeks completion by completion, older weeks as weekly totals, with undos winning
+(`CompletionHistory.merge`).
 
 **Mac takes over at the desk.** While the Mac is in use (unlocked, awake, input in the last 5 minutes),
 it writes a heartbeat to iCloud saying it's active for the next 15 minutes, refreshed every 5. The

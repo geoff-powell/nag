@@ -39,9 +39,22 @@ public final class SharedStore: @unchecked Sendable {
         withFileLock { read() }
     }
 
-    /// This device's completion history. Not synced: each device keeps its own.
+    /// This device's completion history, including what other devices synced to it.
     public func loadHistory() -> CompletionHistory {
         withFileLock { readHistory() }
+    }
+
+    /// Reads the completion history, applies `body`, and writes the result if it changed. Doesn't post
+    /// a change notification: nothing outside the app watches the history.
+    @discardableResult
+    public func updateHistory<T>(_ body: (inout CompletionHistory) throws -> T) rethrows -> T {
+        try withFileLock {
+            var history = readHistory()
+            let before = history
+            let result = try body(&history)
+            if history != before { writeJSON(history, to: historyURL) }
+            return result
+        }
     }
 
     /// Reads the latest state, applies `body`, and writes the result if it changed. Completions and

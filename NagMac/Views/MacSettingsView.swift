@@ -92,7 +92,7 @@ struct MacSettingsView: View {
             MCPSettingsSection()
 
             Section {
-                Label("Nags and lists sync with Nag on your iPhone through iCloud. Locks and settings stay on each device.", systemImage: "icloud")
+                Label("Nags, lists, quiet hours and the weekly review sync with Nag on your iPhone through iCloud. Locks and other settings stay on each device.", systemImage: "icloud")
                     .foregroundStyle(.secondary)
             }
         }
