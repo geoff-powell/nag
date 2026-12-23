@@ -113,7 +113,9 @@ struct BuddyView: View {
                     Text("\(friend.name) hasn't shared anything yet.").foregroundStyle(.secondary)
                 }
                 ForEach(friend.items) { item in
-                    BuddyItemRow(item: item, friend: friend, now: .now)
+                    TimelineView(.periodic(from: .now, by: 60)) { context in
+                        BuddyItemRow(item: item, friend: friend, now: context.date)
+                    }
                 }
                 Button("Stop following", role: .destructive) { leaving = friend }
             } header: {

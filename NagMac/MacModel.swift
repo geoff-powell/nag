@@ -392,7 +392,7 @@ final class MacModel {
 
     func deleteProfile(_ id: UUID) {
         guard state.profile(id)?.isEngaged == false else { return }
-        update { $0.profiles.removeAll { $0.id == id } }
+        update { $0.deleteProfile(id, at: .now) }
     }
 
     func lockNow(_ id: UUID) {

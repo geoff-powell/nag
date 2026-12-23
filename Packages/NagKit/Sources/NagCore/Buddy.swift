@@ -327,7 +327,7 @@ public enum BuddyPlanner {
         let settings = state.buddy
         guard settings.sharingEnabled else { return [] }
         let nags = state.tasks
-            .filter { settings.isShared($0.id) }
+            .filter { settings.isShared($0.id) && !$0.isArchived }
             .map { BuddyItem(task: $0, now: now, calendar: calendar) }
         let locks = state.profiles
             .filter { settings.isShared($0.id) }
@@ -335,20 +335,26 @@ public enum BuddyPlanner {
         return (nags + locks).sorted { ($0.kind.rawValue, $0.title, $0.id.uuidString) < ($1.kind.rawValue, $1.title, $1.id.uuidString) }
     }
 
-    /// Brings the zone in line with `desired`. Records for items no longer shared, or for deleted nags,
-    /// go. Records for shared IDs that don't exist here are left alone: they may be another device's
-    /// lock, since locks don't sync.
+    /// Brings the zone in line with `desired`. Records for items no longer shared, for deleted nags, or
+    /// for archived nags go (archived nags stay in the shared set, so restoring one re-publishes it).
+    /// Other records for shared IDs that don't exist here are left alone: they may be another device's
+    /// lock, since locks don't sync. Deleting a lock here unshares it (`NagState.deleteProfile`).
     public static func changes(
         desired: [BuddyItem],
         remote: [BuddyItem],
         sharedIDs: Set<UUID>,
-        deletedTaskIDs: Set<UUID>
+        deletedTaskIDs: Set<UUID>,
+        archivedTaskIDs: Set<UUID> = []
     ) -> BuddyChanges {
         let remoteByID = Dictionary(remote.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let upserts = desired.filter { remoteByID[$0.id] != $0 }
+        let desiredIDs = Set(desired.map(\.id))
         let deletions = remote
             .map(\.id)
-            .filter { !sharedIDs.contains($0) || deletedTaskIDs.contains($0) }
+            .filter {
+                !sharedIDs.contains($0) || deletedTaskIDs.contains($0)
+                    || (archivedTaskIDs.contains($0) && !desiredIDs.contains($0))
+            }
         return BuddyChanges(upserts: upserts, deletions: Array(Set(deletions)).sorted { $0.uuidString < $1.uuidString })
     }
 }
@@ -356,6 +362,16 @@ public enum BuddyPlanner {
 extension NagState {
     public var deletedTaskIDs: Set<UUID> {
         Set(deletedTasks.keys.compactMap(UUID.init(uuidString:)))
+    }
+
+    public var archivedTaskIDs: Set<UUID> {
+        Set(tasks.filter(\.isArchived).map(\.id))
+    }
+
+    /// Removes a lock and unshares it in the same update, so no stale ID stays in the shared set.
+    public mutating func deleteProfile(_ id: UUID, at now: Date) {
+        profiles.removeAll { $0.id == id }
+        buddy.setShared(id, false, at: now)
     }
 
     /// Drops deleted nags from the shared set, so a re-created nag with the same ID isn't shared by

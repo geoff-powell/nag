@@ -178,6 +178,33 @@ import Testing
         #expect(Set(changes.deletions) == [unshared.id, deleted.id])
     }
 
+    @Test func archivedNagsAreNotPublishedButStayShared() {
+        let meds = task("Take meds")
+        var state = sharingState([meds], shared: [meds.id])
+        state.setTaskArchived(meds.id, archived: true, at: now)
+        #expect(BuddyPlanner.items(for: state, now: now, calendar: calendar).isEmpty)
+        #expect(state.buddy.isShared(meds.id))
+        #expect(state.archivedTaskIDs == [meds.id])
+
+        let remote = item(.due)
+        let changes = BuddyPlanner.changes(
+            desired: [],
+            remote: [remote],
+            sharedIDs: [remote.id],
+            deletedTaskIDs: [],
+            archivedTaskIDs: [remote.id]
+        )
+        #expect(changes.deletions == [remote.id])
+    }
+
+    @Test func deletingALockUnsharesIt() {
+        let lock = LockProfile(name: "Social")
+        var state = sharingState([], profiles: [lock], shared: [lock.id])
+        state.deleteProfile(lock.id, at: now)
+        #expect(state.profiles.isEmpty)
+        #expect(!state.buddy.isShared(lock.id))
+    }
+
     @Test func pruningDropsDeletedNagsFromTheSharedSet() {
         let meds = task("Take meds")
         var state = sharingState([meds], shared: [meds.id])

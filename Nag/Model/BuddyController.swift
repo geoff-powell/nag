@@ -106,7 +106,8 @@ final class BuddyController {
                 desired: desired,
                 remote: remote.items,
                 sharedIDs: state.buddy.shared.ids,
-                deletedTaskIDs: state.deletedTaskIDs
+                deletedTaskIDs: state.deletedTaskIDs,
+                archivedTaskIDs: state.archivedTaskIDs
             )
             let delivery = BuddyNudgeInbox.process(
                 remote.nudges,
@@ -158,6 +159,7 @@ final class BuddyController {
             guard let service = self.service else { throw BuddyError.notConfigured }
             try await service.accept(metadata)
         }
+        guard errorMessage == nil else { return }
         model?.update { $0.buddy.following = true }
         await refreshFriends()
     }

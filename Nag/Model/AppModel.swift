@@ -344,7 +344,7 @@ final class AppModel {
     func deleteProfile(_ id: UUID) {
         guard let profile = state.profile(id), !profile.isEngaged else { return }
         ShieldController.clear(profileID: id)
-        update { $0.profiles.removeAll { $0.id == id } }
+        update { $0.deleteProfile(id, at: .now) }
     }
 
     func lockNow(_ id: UUID) {

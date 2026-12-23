@@ -125,12 +125,14 @@ public final class CloudBuddyService: BuddyCloudService, @unchecked Sendable {
         }
         let deleting = (changes.deletions + deletingNudges).map { CKRecord.ID(recordName: $0.uuidString, zoneID: zoneID) }
         guard !saving.isEmpty || !deleting.isEmpty else { return }
-        _ = try await container.privateCloudDatabase.modifyRecords(
+        let result = try await container.privateCloudDatabase.modifyRecords(
             saving: saving,
             deleting: deleting,
             savePolicy: .allKeys,
             atomically: false
         )
+        try Self.throwFirstFailure(result.saveResults)
+        try Self.throwFirstFailure(result.deleteResults, ignoringMissing: true)
     }
 
     public func share() async throws -> CKShare {
@@ -144,13 +146,16 @@ public final class CloudBuddyService: BuddyCloudService, @unchecked Sendable {
         let share = CKShare(recordZoneID: zoneID)
         share[CKShare.SystemFieldKey.title] = "My nags" as NSString
         share.publicPermission = .none
-        _ = try await database.modifyRecords(saving: [share], deleting: [])
+        let result = try await database.modifyRecords(saving: [share], deleting: [])
+        try Self.throwFirstFailure(result.saveResults)
+        try Self.throwFirstFailure(result.deleteResults, ignoringMissing: true)
         return share
     }
 
     public func stopSharing() async throws {
         do {
-            _ = try await container.privateCloudDatabase.modifyRecordZones(saving: [], deleting: [zoneID])
+            let result = try await container.privateCloudDatabase.modifyRecordZones(saving: [], deleting: [zoneID])
+            try Self.throwFirstFailure(result.deleteResults, ignoringMissing: true)
         } catch let error as CKError where error.code == .zoneNotFound {
             // Already gone.
         }
@@ -195,15 +200,28 @@ public final class CloudBuddyService: BuddyCloudService, @unchecked Sendable {
         let zone = CKRecordZone.ID(zoneName: friend.zoneName, ownerName: friend.ownerName)
         let record = CKRecord(recordType: RecordType.nudge, recordID: CKRecord.ID(recordName: nudge.id.uuidString, zoneID: zone))
         record[Self.payloadKey] = nudge.payload() as NSData
-        _ = try await container.sharedCloudDatabase.modifyRecords(saving: [record], deleting: [])
+        let result = try await container.sharedCloudDatabase.modifyRecords(saving: [record], deleting: [])
+        try Self.throwFirstFailure(result.saveResults)
+        try Self.throwFirstFailure(result.deleteResults, ignoringMissing: true)
     }
 
     public func leave(_ friend: BuddyFriend) async throws {
         let zone = CKRecordZone.ID(zoneName: friend.zoneName, ownerName: friend.ownerName)
-        _ = try await container.sharedCloudDatabase.modifyRecordZones(saving: [], deleting: [zone])
+        let result = try await container.sharedCloudDatabase.modifyRecordZones(saving: [], deleting: [zone])
+        try Self.throwFirstFailure(result.deleteResults, ignoringMissing: true)
     }
 
     // MARK: Helpers
+
+    /// Throws the first per-item failure. With `ignoringMissing`, "already gone" errors are skipped (deletes are idempotent).
+    private static func throwFirstFailure<ID, Value>(_ results: [ID: Result<Value, any Error>], ignoringMissing: Bool = false) throws {
+        for result in results.values {
+            if case .failure(let error) = result {
+                if ignoringMissing, let ck = error as? CKError, ck.code == .unknownItem || ck.code == .zoneNotFound { continue }
+                throw error
+            }
+        }
+    }
 
     /// Every record in a zone. The zones are tiny, so this reads from the start each time instead of
     /// keeping change tokens, and needs no queryable indexes in the CloudKit schema.
