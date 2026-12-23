@@ -20,7 +20,7 @@ behaviour was characterized rather than designed say so in their `note`.
       "input": {},
       "expect": {},
       "skip": { "csharp": "why this implementation can't express the case" },
-      "divergence": { "kotlin": "how and why this implementation differs" }
+      "divergence": { "kotlin": { "fields": ["startAt"], "reason": "how and why this implementation differs" } }
     }
   ]
 }
@@ -30,10 +30,14 @@ behaviour was characterized rather than designed say so in their `note`.
 - `zone` is the IANA time zone for wall-clock rules. Files without one don't depend on a zone.
 - Implementation keys are `swift`, `csharp`, `kotlin` and `kmp`.
 - `skip`: the implementation has no way to represent the input. The runner reports it and moves on.
-- `divergence`: a known behaviour difference, recorded rather than fixed. The runner still runs the case
-  and reports what it got. It fails if the case now matches, so the entry gets removed.
-- An implementation compares only the `expect` fields it can compute. C#, for example, has no
-  `nextTighteningSeconds`.
+- `divergence`: a known behaviour difference, recorded rather than fixed. Each entry names the `fields`
+  that differ and a `reason`. The runner still runs the case and reports what it got. The case is KNOWN
+  only if the set of mismatched fields equals `fields`. It fails on any other mismatched field, and when
+  a declared field now matches, so the entry gets trimmed or removed.
+- Every `expect` key must be produced. Swift treats a missing key as a mismatch (`<key>: not produced`).
+  The C# and Kotlin runners each declare, per rule, the fields they can't compute (C# has no
+  `nextTighteningSeconds` or `nextAllowed`, for example). A missing key outside that set is a mismatch,
+  so a typo in `expect` fails instead of being skipped.
 - Any other mismatch fails the runner's test suite.
 
 ## Runners

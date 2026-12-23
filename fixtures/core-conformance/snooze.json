@@ -42,7 +42,7 @@
       "name": "snoozing again while snoozed restarts the snooze from now",
       "input": { "now": "2026-03-02T12:00:00Z", "startAt": "2026-03-02T11:00:00Z", "repeat": "once", "finished": false, "archived": false, "maxSnoozes": 3, "snoozeCount": 1, "snoozedUntil": "2026-03-02T12:05:00Z", "snoozeMinutes": 10, "action": "snooze" },
       "expect": { "canSnooze": true, "snoozeCount": 2, "snoozedUntil": "2026-03-02T12:10:00Z" },
-      "divergence": { "csharp": "Snooze() throws while a snooze is still running, so it can't be extended." }
+      "divergence": { "csharp": { "fields": ["canSnooze", "snoozeCount", "snoozedUntil"], "reason": "Snooze() throws while a snooze is still running, so it can't be extended." } }
     },
     {
       "name": "a finished one-off can't be snoozed",
@@ -58,13 +58,13 @@
       "name": "completing a repeating nag resets its snoozes",
       "input": { "now": "2026-03-02T12:00:00Z", "startAt": "2026-03-02T11:00:00Z", "repeat": "daily", "finished": false, "archived": false, "maxSnoozes": 3, "snoozeCount": 2, "snoozedUntil": "2026-03-02T12:05:00Z", "snoozeMinutes": 10, "action": "complete" },
       "expect": { "canSnooze": true, "snoozeCount": 0, "snoozedUntil": null },
-      "divergence": { "csharp": "Still snoozed beforehand, and Snooze() throws while a snooze is running." }
+      "divergence": { "csharp": { "fields": ["canSnooze"], "reason": "Still snoozed beforehand, and Snooze() throws while a snooze is running." } }
     },
     {
       "name": "completing a one-off clears its snooze",
       "input": { "now": "2026-03-02T12:00:00Z", "startAt": "2026-03-02T11:00:00Z", "repeat": "once", "finished": false, "archived": false, "maxSnoozes": 3, "snoozeCount": 1, "snoozedUntil": "2026-03-02T12:05:00Z", "snoozeMinutes": 10, "action": "complete" },
       "expect": { "canSnooze": true, "snoozeCount": 0, "snoozedUntil": null },
-      "divergence": { "csharp": "Still snoozed beforehand, and Snooze() throws while a snooze is running." }
+      "divergence": { "csharp": { "fields": ["canSnooze"], "reason": "Still snoozed beforehand, and Snooze() throws while a snooze is running." } }
     }
   ]
 }

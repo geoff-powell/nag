@@ -27,7 +27,7 @@ import kotlin.time.Instant
  */
 class ConformanceTest {
     @Test
-    fun escalation() = run("escalation") { input, _ ->
+    fun escalation() = run("escalation", unproduced = setOf("nextTighteningSeconds")) { input, _ ->
         val start = 0L
         val nag = Nag(
             id = "conformance",
@@ -77,7 +77,11 @@ class ConformanceTest {
         mapOf("finished" to nag.completed, "startAt" to nag.due)
     }
 
-    private fun run(name: String, evaluate: (JsonObject, TimeZone) -> Map<String, Any?>) {
+    private fun run(
+        name: String,
+        unproduced: Set<String> = emptySet(),
+        evaluate: (JsonObject, TimeZone) -> Map<String, Any?>,
+    ) {
         val file = Json.parseToJsonElement(fixtures.resolve("$name.json").readText()).jsonObject
         val zone = TimeZone.of(file["zone"]?.jsonPrimitive?.content ?: "UTC")
         val failures = mutableListOf<String>()
@@ -88,17 +92,29 @@ class ConformanceTest {
                 continue
             }
             val actual = evaluate(case.getValue("input").jsonObject, zone)
-            val mismatches = case.getValue("expect").jsonObject.entries
-                .filter { (key, _) -> key in actual }
-                .filterNot { (key, expected) -> matches(expected, actual[key]) }
-                .map { (key, expected) -> "$key: expected $expected, got ${describe(actual[key])}" }
-            val divergence = case["divergence"]?.jsonObject?.get(IMPLEMENTATION)?.jsonPrimitive?.content
+            val expect = case.getValue("expect").jsonObject
+            // Keys this implementation can't compute are ignored; any other missing key is a mismatch.
+            val mismatched = expect.keys.filter { key ->
+                if (key in actual) !matches(expect.getValue(key), actual[key]) else key !in unproduced
+            }.toSet()
+            fun detail(key: String) =
+                if (key in actual) "$key: expected ${expect.getValue(key)}, got ${describe(actual[key])}" else "$key: not produced"
+            val divergence = case["divergence"]?.jsonObject?.get(IMPLEMENTATION)?.jsonObject
+            val declared = divergence?.get("fields")?.jsonArray?.map { it.jsonPrimitive.content }?.toSet().orEmpty()
+            val report = mismatched.sorted().joinToString("; ", transform = ::detail)
             when {
-                mismatches.isEmpty() && divergence == null -> println("PASS $name: $caseName")
-                mismatches.isNotEmpty() && divergence != null ->
-                    println("KNOWN $name: $caseName ($divergence) ${mismatches.joinToString("; ")}")
-                mismatches.isEmpty() -> failures += "$name: $caseName now matches; remove its $IMPLEMENTATION divergence"
-                else -> failures += "$name: $caseName: ${mismatches.joinToString("; ")}"
+                divergence == null && mismatched.isEmpty() -> println("PASS $name: $caseName")
+                divergence == null -> failures += "$name: $caseName: $report"
+                mismatched == declared ->
+                    println("KNOWN $name: $caseName (${divergence.string("reason")}) $report")
+                else -> {
+                    val fixed = (declared - mismatched).sorted()
+                    val extra = (mismatched - declared).sorted()
+                    failures += "$name: $caseName: " + listOfNotNull(
+                        fixed.takeIf { it.isNotEmpty() }?.let { "now matches ${it.joinToString()}; remove from its $IMPLEMENTATION divergence" },
+                        extra.takeIf { it.isNotEmpty() }?.let { "unexpected: ${it.joinToString("; ", transform = ::detail)}" },
+                    ).joinToString("; ")
+                }
             }
         }
         if (failures.isNotEmpty()) fail(failures.joinToString("\n"))

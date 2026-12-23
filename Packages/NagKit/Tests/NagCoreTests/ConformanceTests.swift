@@ -95,20 +95,30 @@ enum Conformance {
             let input = try #require(testCase["input"] as? [String: Any])
             let expect = try #require(testCase["expect"] as? [String: Any])
             let actual = try evaluate(input, calendar)
-            let mismatches = expect.keys.sorted().compactMap { key -> String? in
-                guard let value = actual[key] else { return nil }
-                return matches(expect[key]!, value) ? nil : "\(key): expected \(expect[key]!), got \(describe(value))"
+            let mismatches = Set(expect.keys.compactMap { key -> String? in
+                guard let value = actual[key] else { return key }
+                return matches(expect[key]!, value) ? nil : key
+            })
+            func detail(_ key: String) -> String {
+                guard let value = actual[key] else { return "\(key): not produced" }
+                return "\(key): expected \(expect[key]!), got \(describe(value))"
             }
-            let divergence = (testCase["divergence"] as? [String: String])?[implementation]
-            switch (mismatches.isEmpty, divergence) {
-            case (true, nil):
-                print("PASS \(name): \(caseName)")
-            case (false, let reason?):
-                print("KNOWN \(name): \(caseName) (\(reason)) \(mismatches.joined(separator: "; "))")
-            case (true, _?):
-                Issue.record("\(name): \(caseName) now matches; remove its \(implementation) divergence")
-            case (false, nil):
-                Issue.record("\(name): \(caseName): \(mismatches.joined(separator: "; "))")
+            let report = mismatches.sorted().map(detail).joined(separator: "; ")
+            let divergence = testCase["divergence"].flatMap { ($0 as? [String: Any])?[implementation] as? [String: Any] }
+            let declared = Set((divergence?["fields"] as? [String]) ?? [])
+            let reason = divergence?["reason"] as? String ?? ""
+            if divergence == nil {
+                if mismatches.isEmpty { print("PASS \(name): \(caseName)") }
+                else { Issue.record("\(name): \(caseName): \(report)") }
+            } else if mismatches == declared {
+                print("KNOWN \(name): \(caseName) (\(reason)) \(report)")
+            } else {
+                let fixed = declared.subtracting(mismatches).sorted()
+                let extra = mismatches.subtracting(declared).sorted().map(detail)
+                var problems: [String] = []
+                if !fixed.isEmpty { problems.append("now matches \(fixed.joined(separator: ", ")); remove from its \(implementation) divergence") }
+                if !extra.isEmpty { problems.append("unexpected: \(extra.joined(separator: "; "))") }
+                Issue.record("\(name): \(caseName): \(problems.joined(separator: "; "))")
             }
         }
     }
