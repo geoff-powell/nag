@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- The Kotlin/Native shared library: the mingwX64 DLL on Windows, the macosArm64 dylib elsewhere. -->
+    <NagRulesLibrary Condition="'$(NagRulesLibrary)' == '' And $([MSBuild]::IsOSPlatform('Windows'))">../../build/bin/mingwX64/releaseShared/nagrules.dll</NagRulesLibrary>
+    <NagRulesLibrary Condition="'$(NagRulesLibrary)' == ''">../../build/bin/macosArm64/releaseShared/libnagrules.dylib</NagRulesLibrary>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Nag.Core is referenced only to compare call costs with the managed implementation. -->
+    <ProjectReference Include="../../../../NagWindows/Nag.Core/Nag.Core.csproj" />
+    <None Include="$(NagRulesLibrary)" CopyToOutputDirectory="PreserveNewest" Link="%(Filename)%(Extension)" />
+  </ItemGroup>
+  <Target Name="CheckNagRulesLibrary" BeforeTargets="Build">
+    <Error Condition="!Exists('$(NagRulesLibrary)')" Text="$(NagRulesLibrary) is missing. Build it with ./gradlew linkReleaseShared... in spikes/kmp-core first." />
+  </Target>
+</Project>
