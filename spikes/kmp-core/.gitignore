@@ -1,0 +1,7 @@
+.gradle/
+.kotlin/
+build/
+consumers/swift/.build/
+consumers/csharp/bin/
+consumers/csharp/obj/
+consumers/swift/NagRules.xcframework/
