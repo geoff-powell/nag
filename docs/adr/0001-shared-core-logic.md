@@ -41,7 +41,8 @@ catch them whether or not the code is shared.
 
 **The bridges work.** The same 26 escalation and snooze cases pass in the prototype on the JVM, from
 Swift through the XCFramework, and from C# through P/Invoke. Errors, string ownership and calls from many
-threads behave as designed. Windows itself, iOS devices and the real apps are untested; see the matrix.
+threads behave as designed, on macOS and, for C#, on Windows x64 in CI. iOS devices and the real apps
+are untested; see the matrix.
 
 ## Platform and interop matrix
 
@@ -58,7 +59,7 @@ Gradle 9.9.2, Xcode 27.1 / Swift 6.4 and .NET SDK 10.0.405.
 | Swift export (Swift API without Objective-C) | Not evaluated | The prototype uses the Objective-C export, which produces `KotlinInt?`, `.shared` singletons and `KotlinDouble?` boxes. |
 | macOS x86_64 | Not built | Only arm64 slices were built. |
 | mingwX64 DLL cross-compiled on macOS | Verified build | `nagrules.dll` is a PE32+ x86-64 DLL that exports the six `nag_*` functions and imports only `KERNEL32.dll` and `msvcrt.dll` (`llvm-objdump -p`). |
-| mingwX64 DLL called from C# on Windows | Untested | The `kmp-spike` job in `windows.yml` builds and runs it, but has not run yet. |
+| mingwX64 DLL called from C# on Windows | Verified in CI | The `kmp-spike` job in `windows.yml` (PR #88) built the DLL on Windows Server 2025 and ran the C# consumer on Windows 10.0.26100 x64 with .NET 10.0.16: 26 fixture cases, error codes, JSON strings and 16 threads all passed. |
 | macOS arm64 dylib called from C# (.NET 10 `LibraryImport`) | Verified | `consumers/csharp`: 26 fixture cases, status codes for invalid arguments, JSON strings freed by the library, non-ASCII text, 320,000 calls from 16 threads. The same C ABI code is used for Windows. |
 | Windows arm64 | Unsupported | Kotlin/Native 2.4.21 has no Windows arm64 target: its `konan.properties` lists only `mingw_x64`. An arm64 .NET process can't load an x64 DLL, and `build.ps1` supports `-Runtime win-arm64`. |
 | Direct C# binding to Kotlin classes | Unsupported | There is no Kotlin .NET target. Kotlin/Native's C export of classes gives stable-reference handles in a struct of function pointers that the caller must dispose of. The spike exports a flat `@CName` API instead. |
