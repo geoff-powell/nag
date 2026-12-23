@@ -38,7 +38,7 @@ foreach (var (name, input, expect) in Cases("snooze"))
     int max = input.GetProperty("maxSnoozes").ValueKind == JsonValueKind.Null ? -1 : input.GetProperty("maxSnoozes").GetInt32();
     int count = input.GetProperty("snoozeCount").GetInt32();
     long until = Millis(input, "snoozedUntil") ?? Native.NoTime;
-    int canSnooze = Native.CanSnooze(startAt, finished, archived, max, count, now);
+    int canStatus = Native.CanSnooze(startAt, finished, archived, max, count, now, out int canSnooze);
     int status = Native.Ok;
     bool expectedCan = expect.GetProperty("canSnooze").GetBoolean();
     if (input.GetProperty("action").GetString() == "snooze")
@@ -55,10 +55,10 @@ foreach (var (name, input, expect) in Cases("snooze"))
     bool statusOk = input.GetProperty("action").GetString() != "snooze"
         ? status == Native.Ok
         : status == (expectedCan ? Native.Ok : Native.NotAllowed);
-    bool ok = statusOk && canSnooze == (expectedCan ? 1 : 0)
+    bool ok = statusOk && canStatus == Native.Ok && canSnooze == (expectedCan ? 1 : 0)
         && count == expect.GetProperty("snoozeCount").GetInt32()
         && until == (Millis(expect, "snoozedUntil") ?? Native.NoTime);
-    Check("snooze: " + name, ok, $"status {status}, canSnooze {canSnooze}, count {count}, until {until}");
+    Check("snooze: " + name, ok, $"status {status}, canSnooze {canStatus}/{canSnooze}, count {count}, until {until}");
 }
 
 Check("an unknown escalation is an invalid argument", Native.EscalationInterval(9, 900, 0, out _) == Native.InvalidArgument);
