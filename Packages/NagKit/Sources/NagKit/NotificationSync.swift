@@ -22,6 +22,8 @@ public enum NotificationSync {
         let snooze60 = UNNotificationAction(identifier: NagID.Action.snooze60, title: "Snooze 1 hr", options: [])
         let scan = UNNotificationAction(identifier: NagID.Action.scan, title: "Scan to finish", options: [.foreground])
         let undo = UNNotificationAction(identifier: NagID.Action.undo, title: "Undo", options: [])
+        let openList = UNNotificationAction(identifier: NagID.Action.openList, title: "Open list", options: [.foreground])
+        let tickNext = UNNotificationAction(identifier: NagID.Action.tickNext, title: "Tick off next task", options: [])
         func category(_ identifier: String, _ actions: [UNNotificationAction]) -> UNNotificationCategory {
             UNNotificationCategory(identifier: identifier, actions: actions, intentIdentifiers: [], options: [])
         }
@@ -32,6 +34,8 @@ public enum NotificationSync {
             category(NagID.Category.proofNoSnooze, [scan, started]),
             category(NagID.Category.alert, []),
             category(NagID.Category.undo, [undo]),
+            category(NagID.Category.list, [openList, tickNext, snooze15, snooze60]),
+            category(NagID.Category.listNoSnooze, [openList, tickNext]),
         ])
     }
 

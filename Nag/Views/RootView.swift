@@ -13,6 +13,10 @@ struct RootView: View {
             }
             .badge(model.outstandingCount)
 
+            Tab("Lists", systemImage: "checklist", value: Router.Tab.lists) {
+                ListsView()
+            }
+
             Tab("Locks", systemImage: "lock.fill", value: Router.Tab.locks) {
                 LockListView()
             }

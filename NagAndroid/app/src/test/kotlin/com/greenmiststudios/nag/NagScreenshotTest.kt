@@ -15,7 +15,13 @@ import com.android.resources.LayoutDirection as DeviceLayoutDirection
 import com.android.resources.NightMode
 import com.android.resources.ScreenOrientation
 import com.android.resources.ScreenSize
+import com.greenmiststudios.nag.core.ListTag
 import com.greenmiststudios.nag.core.Nag
+import com.greenmiststudios.nag.core.NagWindow
+import com.greenmiststudios.nag.core.Repeat
+import com.greenmiststudios.nag.core.Slot
+import com.greenmiststudios.nag.core.TaskItem
+import com.greenmiststudios.nag.core.TaskList
 import com.greenmiststudios.nag.core.NagState
 import com.greenmiststudios.nag.core.QuietHours
 import com.greenmiststudios.nag.core.Schedule
@@ -66,8 +72,34 @@ class NagScreenshotTest {
     @Test fun phoneSettings() = snapshot {
         Shell(NagPage.Settings) {
             SettingsContent(QuietHours(start = 1320, end = 420), notifications = false, exact = false,
-                onNotifications = {}, onExact = {}, onSave = {})
+                onNotifications = {}, onExact = {}, onSave = {}, tags = tags, lists = lists)
         }
+    }
+
+    @Test fun phoneLists() = snapshot {
+        Lists()
+    }
+
+    @Test fun phoneListsEmpty() = snapshot {
+        Lists(state = NagState(tags = tags))
+    }
+
+    @Test fun phoneListDetail() = snapshot {
+        Lists(selected = sprint)
+    }
+
+    @Test fun tabletListSelectionDarkRtl() = snapshot(tablet.copy(fontScale = 1.5f), dark = true, rtl = true) {
+        Lists(selected = chores)
+    }
+
+    @Test fun phoneListEditor() = snapshot {
+        Lists()
+        ListEditor(chores, withLists, {}, clock = { now }, zone = ZoneOffset.UTC) {}
+    }
+
+    @Test fun phoneEditorWindow() = snapshot {
+        Nags()
+        NagEditor(windowed, {}, clock = { now }, zone = ZoneOffset.UTC, list = chores) {}
     }
 
     @Test fun tabletLocksDark() = snapshot(tablet, dark = true) {
@@ -113,6 +145,18 @@ class NagScreenshotTest {
     }
 
     @Composable
+    private fun Lists(state: NagState = withLists, selected: TaskList? = null) {
+        Shell(NagPage.Lists) {
+            NagPaneLayout(hasSelection = selected != null, list = { modifier ->
+                ListsContent(modifier, state, null, selected?.id, onFilter = {}, onSelect = {}, onNewTag = {})
+            }, detail = {
+                if (selected != null) ListDetail(selected, state, now, TimeZone.UTC, onBack = {}, onEdit = {},
+                    onDelete = {}, onOpenNag = {}, onToggle = {}, onDeleteItem = {}, onMove = { _, _ -> }, onAdd = {})
+            })
+        }
+    }
+
+    @Composable
     private fun Shell(page: NagPage, content: @Composable () -> Unit) {
         NagScaffold(page, remember { SnackbarHostState() }, onPage = {}, onNewNag = {},
             content = content)
@@ -134,5 +178,21 @@ class NagScreenshotTest {
                 completed = true, lastCompleted = now - 30 * 60_000),
             Nag("filter", "Replace water filter", Schedule(now), archived = true),
         ))
+        val tags = listOf(ListTag("work", "work", "teal"), ListTag("personal", "personal", "purple"))
+        private fun tasks(vararg titles: String, done: Int) = titles.mapIndexed { index, title ->
+            TaskItem(title, title, if (index < done) now - index * 26 * 60 * 60_000L else null)
+        }
+        val sprint = TaskList("sprint", "Sprint follow-ups", listOf("work"), tasks("Send status update",
+            "File perf bug", "Merge auth fix", "Reply to API review comments", "Update rollout doc",
+            "Book retro room", "Chase design sign-off", done = 3))
+        val chores = TaskList("chores", "Weekend chores", listOf("personal"), tasks("Clean gutters", "Mow lawn",
+            "Wash car", "Sweep garage", "Water plants", done = 0).let { listOf(it[0].copy(completedAt = now)) + it.drop(1) })
+        val packing = TaskList("packing", "Trip packing", listOf("personal"), tasks("Passport", "Charger", done = 0))
+        val lists = listOf(sprint, chores, packing)
+        val windowed = Nag("stretch", "Stretch", Schedule(now, Repeat.Custom, slots = listOf(Slot(570, (1..5).toSet()))),
+            window = NagWindow(570, 1020, (1..5).toSet(), 30), listId = "chores", revision = 1)
+        val withLists = populated.copy(nags = populated.nags + listOf(
+            Nag("sprint-nag", "Sprint follow-ups", Schedule(now - 3 * 60 * 60_000, Repeat.Daily), listId = "sprint"),
+            windowed), lists = lists, tags = tags)
     }
 }

@@ -192,6 +192,34 @@ extension NagState {
     }
 }
 
+extension NagTask {
+    /// An editor holds a snapshot from when it opened. When the stored nag has the same schedule, keeps the
+    /// stored per-occurrence state (snoozes, start, completion) instead of overwriting it with the stale copy.
+    public mutating func adoptLiveState(from stored: NagTask?) {
+        guard let stored,
+              stored.startAt == startAt, stored.repeatRule == repeatRule,
+              stored.repeatEvery == repeatEvery, stored.monthDay == monthDay,
+              stored.times == times, stored.window == window
+        else { return }
+        snoozedUntil = stored.snoozedUntil
+        snoozeCount = stored.snoozeCount
+        startedAt = stored.startedAt
+        completedAt = stored.completedAt
+        lastCompletedAt = stored.lastCompletedAt
+        completionUndo = stored.completionUndo
+        undoneCompletionAt = stored.undoneCompletionAt
+    }
+
+    /// Moves a weekend start to the next weekday for a weekdays-only nag.
+    public mutating func moveStartOffWeekendIfWeekdays(calendar: Calendar) {
+        guard repeatRule == .weekdays,
+              !(2...6).contains(calendar.component(.weekday, from: startAt)),
+              let next = repeatRule.occurrence(after: startAt, anchor: startAt, calendar: calendar)
+        else { return }
+        startAt = next
+    }
+}
+
 extension NagRequest {
     func validateRanges() throws(NagRequestError) {
         if let minutes = intervalMinutes, !(1...1440).contains(minutes) {

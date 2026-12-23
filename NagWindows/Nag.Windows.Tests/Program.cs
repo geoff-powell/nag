@@ -85,11 +85,106 @@ internal static class Program
             Check(!Find(form, "Restart to update").Visible, "no update restart offered when nothing is staged");
             if (args.Contains("--integration")) CheckAppMinimization(directory);
             Find(form, "Quit Nag").PerformClick(); Application.DoEvents();
+            CheckLists(Path.Combine(directory, "lists"), evidence);
             Console.WriteLine("Windows UI checks passed. Layout evidence: " + evidence);
             return 0;
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
         finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+    }
+    // Fills a modal editor from a timer, since ShowDialog blocks until it closes.
+    static void WithEditor(string title, Action<Form> fill, Action open)
+    {
+        Exception? error = null;
+        using var timer = new System.Windows.Forms.Timer { Interval = 150 };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            var editor = Application.OpenForms.Cast<Form>().First(f => f.Text == title);
+            try { fill(editor); } catch (Exception ex) { error = ex; editor.Close(); }
+        };
+        timer.Start(); open();
+        if (error is not null) throw error;
+    }
+    static Button Named(Form form, string name) => Descendants(form).OfType<Button>().First(b => b.AccessibleName == name);
+    static bool Shows(Form form, string text) => Descendants(form).OfType<Label>().Any(l => l.Text.Contains(text));
+    static void CheckLists(string directory, string evidence)
+    {
+        var store = new Store(directory);
+        var now = DateTimeOffset.UtcNow;
+        var tag = new ListTag { Name = "work", ColorName = "teal" };
+        var sprint = new TaskList { Title = "Sprint follow-ups", TagIds = [tag.Id] };
+        foreach (string title in new[] { "Reply to review", "Update rollout doc", "Book retro room" }) sprint.AddItem(title, now);
+        var state = new State
+        {
+            Settings = new() { QuietEnabled = true, QuietStartHour = DateTime.Now.Hour, QuietEndHour = (DateTime.Now.Hour + 1) % 24 },
+            Reminders = [new() { Title = "Sprint follow-ups", Due = DateTime.Now.AddMinutes(-5), Repeat = Repeat.Daily, ListId = sprint.Id }],
+            Lists = [sprint, new() { Title = "Trip packing" }], Tags = [tag]
+        };
+        using var form = new MainWindow(store, state, true);
+        form.Show(); form.Size = new(900, 700); Application.DoEvents();
+        Check(Shows(form, "☑️ 0/3"), "nag row shows list progress");
+        Find(form, "Lists").PerformClick(); Application.DoEvents();
+        Check(Shows(form, "0 / 3") && Shows(form, "Trip packing"), "lists tab shows every list with progress");
+        Find(form, "work").PerformClick(); Application.DoEvents();
+        Check(Shows(form, "Sprint follow-ups") && !Shows(form, "Trip packing"), "tag filter shows only tagged lists");
+        Find(form, "All").PerformClick(); Find(form, "Open list").PerformClick(); Application.DoEvents();
+        Check(Shows(form, "OPEN (3)") && Shows(form, "DONE (0)"), "list detail shows Open and Done sections");
+        Named(form, "Complete Reply to review").PerformClick(); Application.DoEvents();
+        var saved = store.Load();
+        Check(saved.Lists[0].Items[0].Done && saved.Reminders[0].StartedAt is not null, "ticking a task persists and starts the linked nag");
+        Descendants(form).OfType<TextBox>().First(t => t.AccessibleName == "New task").Text = "Chase sign-off";
+        Find(form, "+ Add task").PerformClick(); Application.DoEvents();
+        Check(store.Load().Lists[0].Items.Last().Title == "Chase sign-off", "adding a task appends it");
+        Named(form, "Move down Update rollout doc").PerformClick(); Application.DoEvents();
+        Check(string.Join(",", store.Load().Lists[0].OpenItems.Select(i => i.Title)) == "Book retro room,Update rollout doc,Chase sign-off", "open tasks reorder");
+        Named(form, "Delete Chase sign-off").PerformClick(); Application.DoEvents();
+        Check(store.Load().Lists[0].Total == 3, "deleting a task persists");
+        Named(form, "Complete Book retro room").PerformClick(); Application.DoEvents();
+        Named(form, "Complete Update rollout doc").PerformClick(); Application.DoEvents();
+        saved = store.Load();
+        Check(saved.Suppressed(saved.Reminders[0]) && Shows(form, "Quiet while the list is done."), "finished list quiets its nag");
+        using (var bitmap = new Bitmap(form.Width, form.Height))
+        { form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, form.Size)); bitmap.Save(Path.Combine(evidence, "list-detail.png"), ImageFormat.Png); }
+        Named(form, "Reopen Reply to review").PerformClick(); Application.DoEvents();
+        saved = store.Load();
+        Check(!saved.Suppressed(saved.Reminders[0]) && saved.Lists[0].OpenItems.Single().Title == "Reply to review", "reopening a task lifts suppression");
+        WithEditor("Edit list", editor =>
+        {
+            Descendants(editor).OfType<TextBox>().First(t => t.AccessibleName == "Name").Text = "Sprint";
+            Descendants(editor).OfType<TextBox>().First(t => t.AccessibleName == "New tag").Text = "urgent";
+            Find(editor, "Add tag").PerformClick(); Find(editor, "Save").PerformClick();
+        }, () => Find(form, "Edit list").PerformClick());
+        saved = store.Load();
+        Check(saved.Lists[0].Title == "Sprint" && saved.Lists[0].TagIds.Count == 2 && saved.Tags.Count == 2 && saved.Reminders[0].ListId == saved.Lists[0].Id,
+            "list editor renames, adds a tag and keeps the link");
+        Find(form, "‹ Lists").PerformClick(); Application.DoEvents();
+        WithEditor("New list", editor =>
+        {
+            Descendants(editor).OfType<TextBox>().First(t => t.AccessibleName == "Name").Text = "Weekend chores";
+            Descendants(editor).OfType<ComboBox>().First(c => c.AccessibleName == "Reminder").SelectedIndex = 1;
+            Find(editor, "Save").PerformClick();
+        }, () => Find(form, "+ New list").PerformClick());
+        saved = store.Load();
+        var chores = saved.Lists.Single(l => l.Title == "Weekend chores");
+        Check(saved.ReminderFor(chores.Id)?.Title == "Weekend chores" && Shows(form, "OPEN (0)"), "new list creates and links a nag, then opens");
+        Find(form, "Nags").PerformClick(); Application.DoEvents();
+        WithEditor("Add a nag", editor =>
+        {
+            Descendants(editor).OfType<TextBox>().First(t => t.AccessibleName == "What needs doing?").Text = "Stretch";
+            Descendants(editor).OfType<CheckBox>().First(c => c.AccessibleName == "Time window").Checked = true;
+            Find(editor, "Weekdays").PerformClick();
+            var summary = Descendants(editor).OfType<Label>().First(l => l.AccessibleName == "Schedule").Text;
+            if (!summary.Contains("reminders a day")) throw new Exception("No live summary: " + summary);
+            Find(editor, "Save").PerformClick();
+        }, () => Find(form, "+ Add a nag").PerformClick());
+        var stretch = store.Load().Reminders.Single(n => n.Title == "Stretch");
+        Check(stretch.Window is { RemindersPerDay: > 1 } && stretch.Repeat == Repeat.Daily, "editor saves a time window");
+        Find(form, "Settings").PerformClick(); Application.DoEvents();
+        var tagName = Descendants(form).OfType<TextBox>().First(t => t.AccessibleName == "Tag name work"); tagName.Text = "office";
+        tagName.Parent!.Controls.OfType<Button>().First(b => b.Text == "Save tag").PerformClick(); Application.DoEvents();
+        Check(store.Load().Tags.Any(t => t.Name == "office"), "settings rename a tag");
+        Find(form, "Quit Nag").PerformClick(); Application.DoEvents();
     }
     static void CheckAppMinimization(string directory)
     {

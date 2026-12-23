@@ -42,6 +42,11 @@ class MainActivity : ComponentActivity() {
     private var locks by mutableStateOf(false)
     private var managed by mutableStateOf(false)
     private var settings by mutableStateOf(false)
+    private var lists by mutableStateOf(false)
+    private var selectedList by mutableStateOf<String?>(null)
+    private var listFilter by mutableStateOf<String?>(null)
+    private var listDraft by mutableStateOf<TaskList?>(null)
+    private var tagDraft by mutableStateOf<ListTag?>(null)
     private var notificationAccess by mutableStateOf(false)
     private var exactAccess by mutableStateOf(false)
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
@@ -60,7 +65,12 @@ class MainActivity : ComponentActivity() {
             selected = savedInstanceState.getString("selected")
             settings = savedInstanceState.getBoolean("settings")
             locks = savedInstanceState.getBoolean("locks")
+            lists = savedInstanceState.getBoolean("lists")
+            selectedList = savedInstanceState.getString("selectedList")
+            listFilter = savedInstanceState.getString("listFilter")
             draft = savedInstanceState.getString("draft")?.let { NagState.decode(it).nags.single() }
+            listDraft = savedInstanceState.getString("listDraft")?.let { NagState.decode(it).lists.single() }
+            tagDraft = savedInstanceState.getString("tagDraft")?.let { NagState.decode(it).tags.single() }
         }
         setContent {
             val dark = androidx.compose.foundation.isSystemInDarkTheme()
@@ -92,7 +102,12 @@ class MainActivity : ComponentActivity() {
         outState.putString("selected", selected)
         outState.putBoolean("settings", settings)
         outState.putBoolean("locks", locks)
+        outState.putBoolean("lists", lists)
+        outState.putString("selectedList", selectedList)
+        outState.putString("listFilter", listFilter)
         draft?.let { outState.putString("draft", NagState(nags = listOf(it)).encode()) }
+        listDraft?.let { outState.putString("listDraft", NagState(lists = listOf(it)).encode()) }
+        tagDraft?.let { outState.putString("tagDraft", NagState(tags = listOf(it)).encode()) }
     }
 
     override fun onDestroy() {
@@ -127,7 +142,9 @@ class MainActivity : ComponentActivity() {
             draft = null
             settings = false
             locks = false
+            lists = false
             selected = null
+            selectedList = null
             when ((uri.host ?: uri.path?.trim('/'))?.lowercase()) {
                 "nags" -> Unit
                 "new-nag", "newnag" -> draft = newNag()
@@ -137,6 +154,13 @@ class MainActivity : ComponentActivity() {
                         ?: error("Nag not found on this device")
                 }
                 "add", "new" -> save(nagFromLink(uri, now, state.nags))
+                "lists" -> lists = true
+                "list" -> {
+                    val id = uri.getQueryParameter("id")
+                    lists = true
+                    selectedList = state.lists.firstOrNull { it.id.equals(id, ignoreCase = true) }?.id
+                        ?: error("List not found on this device")
+                }
                 "locks", "unlock" -> locks = true
                 "scan" -> error("Scan proof is unavailable on Android")
                 else -> error("Unknown Nag link")
@@ -158,6 +182,47 @@ class MainActivity : ComponentActivity() {
 
     private fun updateNag(id: String, transform: (Nag) -> Nag) {
         change { state -> state.copy(nags = state.nags.map { if (it.id == id) transform(it) else it }) }
+    }
+
+    private fun showPage(lists: Boolean = false, locks: Boolean = false, settings: Boolean = false) {
+        this.lists = lists
+        this.locks = locks
+        this.settings = settings
+    }
+
+    private fun openList(id: String) {
+        draft = null
+        showPage(lists = true)
+        selectedList = id
+    }
+
+    private fun openNag(id: String) {
+        showPage()
+        selected = id
+    }
+
+    private fun saveList(edit: ListEdit) {
+        val now = System.currentTimeMillis()
+        val zone = TimeZone.currentSystemDefault()
+        change { before ->
+            val current = before.list(edit.list.id)
+            val list = current?.rename(edit.list.title, now)?.withTags(edit.list.tagIds, now)?.let {
+                if (it.stopNagWhenDone == edit.list.stopNagWhenDone) it
+                else it.copy(stopNagWhenDone = edit.list.stopNagWhenDone, updatedAt = now)
+            } ?: edit.list
+            val state = edit.newTags.fold(before) { state, tag -> state.saveTag(tag) }.saveList(list)
+            when {
+                edit.newNag != null -> state.save(edit.newNag, now, zone).link(edit.newNag.id, list.id)
+                edit.linkNag != null -> state.link(edit.linkNag, list.id)
+                else -> state.unlink(list.id)
+            }
+        }
+        selectedList = edit.list.id
+        listDraft = null
+    }
+
+    private fun updateList(id: String, transform: (NagState, Long) -> NagState) {
+        change { transform(it, System.currentTimeMillis()) }
     }
 
     @OptIn(ExperimentalActivityApi::class)
@@ -190,27 +255,39 @@ class MainActivity : ComponentActivity() {
             }
         }
         var deletion by remember { mutableStateOf<Nag?>(null) }
+        var listDeletion by remember { mutableStateOf<TaskList?>(null) }
         val current = state.nags.firstOrNull { it.id == selected }
+        val currentList = state.list(selectedList)
         val editor = draft
-        PredictiveBackHandler(editor != null || settings || locks || selected != null) { progress ->
+        val listEditor = listDraft
+        val tagEditor = tagDraft
+        PredictiveBackHandler(editor != null || listEditor != null || tagEditor != null || settings || locks ||
+            lists || selected != null) { progress ->
             progress.collect {}
             when {
                 editor != null -> draft = null
+                listEditor != null -> listDraft = null
+                tagEditor != null -> tagDraft = null
                 settings -> settings = false
                 locks -> locks = false
+                lists && selectedList != null -> selectedList = null
+                lists -> lists = false
                 else -> selected = null
             }
         }
         val page = when {
             settings -> NagPage.Settings
             locks -> NagPage.Locks
+            lists -> NagPage.Lists
             else -> NagPage.Nags
         }
+        fun newTag() = ListTag(UUID.randomUUID().toString(), "", TAG_COLORS[state.tags.size % TAG_COLORS.size])
         NagScaffold(page, snackbar, onPage = { target ->
             if (target == NagPage.Nags && page == NagPage.Nags) selected = null
-            settings = target == NagPage.Settings
-            locks = target == NagPage.Locks
-        }, onNewNag = { draft = newNag() }) {
+            if (target == NagPage.Lists && page == NagPage.Lists) selectedList = null
+            showPage(lists = target == NagPage.Lists, locks = target == NagPage.Locks,
+                settings = target == NagPage.Settings)
+        }, onNewNag = { draft = newNag() }, onNewList = { listDraft = TaskList(UUID.randomUUID().toString(), "") }) {
             if (settings) {
                 SettingsContent(state.quiet, notificationAccess, exactAccess,
                     onNotifications = {
@@ -229,7 +306,32 @@ class MainActivity : ComponentActivity() {
                     onSave = { quiet ->
                         change { it.copy(quiet = quiet) }
                         scope.launch { snackbar.showSnackbar("Quiet hours saved") }
-                    })
+                    },
+                    tags = state.tags, lists = state.lists, onTag = { tagDraft = it ?: newTag() })
+            } else if (lists) {
+                NagPaneLayout(hasSelection = currentList != null, list = { modifier ->
+                    ListsContent(modifier, state, listFilter.takeIf { id -> state.tags.any { it.id == id } },
+                        selectedList, onFilter = { listFilter = it }, onSelect = { selectedList = it },
+                        onNewTag = { tagDraft = newTag() })
+                }, detail = {
+                    if (currentList != null) ListDetail(currentList, state, now, zone,
+                        onBack = { selectedList = null },
+                        onEdit = { listDraft = currentList },
+                        onDelete = { listDeletion = currentList },
+                        onOpenNag = ::openNag,
+                        onToggle = { task ->
+                            updateList(currentList.id) { s, time ->
+                                if (task.done) s.untickTask(currentList.id, task.id, time)
+                                else s.completeTask(currentList.id, task.id, time)
+                            }
+                        },
+                        onDeleteItem = { task -> updateList(currentList.id) { s, time ->
+                            s.updateList(currentList.id) { it.delete(task.id, time) } } },
+                        onMove = { from, to -> updateList(currentList.id) { s, time ->
+                            s.updateList(currentList.id) { it.moveOpen(from, to, time) } } },
+                        onAdd = { title -> updateList(currentList.id) { s, time ->
+                            s.updateList(currentList.id) { it.add(UUID.randomUUID().toString(), title, time) } } })
+                })
             } else if (locks) {
                 AppLocks(appLock, managed) { startActivity(Intent(Settings.ACTION_SETTINGS)) }
             } else {
@@ -251,14 +353,43 @@ class MainActivity : ComponentActivity() {
                         onArchive = { updateNag(current.id) { it.archive(!it.archived) } },
                         onDuplicate = {
                             save(current.copy(id = UUID.randomUUID().toString(), title = "${current.title} copy",
-                                externalId = null))
+                                externalId = null, listId = null))
                         },
-                        onDelete = { deletion = current })
+                        onDelete = { deletion = current },
+                        list = state.listFor(current), suppressed = state.suppressed(current),
+                        onOpenList = { current.listId?.let(::openList) })
                 })
             }
         }
         if (editor != null) key(editor.id) {
-            NagEditor(editor, { draft = null }, onSave = ::save)
+            val linked = state.listFor(editor)
+            NagEditor(editor, { draft = null }, list = linked, onOpenList = { linked?.id?.let(::openList) },
+                onSave = ::save)
+        }
+        if (listEditor != null) key(listEditor.id) {
+            ListEditor(listEditor, state, { listDraft = null }, onSave = ::saveList)
+        }
+        if (tagEditor != null) key(tagEditor.id) {
+            TagEditor(tagEditor, state.tags.none { it.id == tagEditor.id }, { tagDraft = null },
+                onSave = { tag ->
+                    change { it.saveTag(tag.copy(updatedAt = System.currentTimeMillis())) }
+                    tagDraft = null
+                },
+                onDelete = {
+                    change { it.deleteTag(tagEditor.id, System.currentTimeMillis()) }
+                    if (listFilter == tagEditor.id) listFilter = null
+                    tagDraft = null
+                })
+        }
+        listDeletion?.let { list ->
+            AlertDialog(onDismissRequest = { listDeletion = null },
+                title = { Text("Delete list?") }, text = { Text(list.title) },
+                confirmButton = { TextButton(onClick = {
+                    change { it.deleteList(list.id) }
+                    listDeletion = null
+                    selectedList = null
+                }) { Text("Delete") } },
+                dismissButton = { TextButton(onClick = { listDeletion = null }) { Text("Cancel") } })
         }
         deletion?.let { nag ->
             AlertDialog(onDismissRequest = { deletion = null },
@@ -276,6 +407,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun share(nag: Nag) {
+        if (nag.window != null) {
+            message = "Nag links can't carry a time window."
+            return
+        }
         if (nag.schedule.repeat == Repeat.Custom && nag.schedule.slots.map { it.days }.distinct().size > 1) {
             message = "Nag links need the same weekdays for all custom times."
             return
@@ -304,7 +439,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-internal fun status(nag: Nag, now: Long, zone: TimeZone): String {
+internal fun status(nag: Nag, now: Long, zone: TimeZone, suppressed: Boolean = false): String {
     fun relative(time: Long) = DateUtils.getRelativeTimeSpanString(time, now, DateUtils.MINUTE_IN_MILLIS)
     fun elapsed(since: Long): String {
         val minutes = ((now - since) / 60_000).coerceAtLeast(0)
@@ -315,10 +450,14 @@ internal fun status(nag: Nag, now: Long, zone: TimeZone): String {
     val completed = nag.lastCompleted
     return when {
         nag.archived -> "Archived"
+        suppressed && !nag.completed -> "List done, reminders paused"
         nag.completed -> completed?.let { "Done ${relative(it)}" } ?: "Done"
         snoozed != null && snoozed > now -> "Snoozed until ${localTime(snoozed, java.time.ZoneId.of(zone.id))}"
         started != null -> "Started ${elapsed(started)} ago" +
             if (now < started + nag.workMinutes * 60_000L) "" else " / checking in"
+        nag.due <= now && nag.window?.contains(now, zone) == false &&
+            nag.window?.instances(now, zone)?.firstOrNull() != null ->
+            "Outside its hours · back ${relative(nag.window!!.instances(now, zone).first().start)}"
         nag.due <= now -> {
             val due = if (now - nag.due < 60_000) "Due now" else "Overdue ${elapsed(nag.due)}"
             val remaining = nag.snoozeLimit?.let { (it - nag.snoozes).coerceAtLeast(0) }
@@ -338,15 +477,20 @@ private fun sameLocalDay(first: Long, second: Long, zone: TimeZone): Boolean {
 @Composable
 internal fun NagDetail(nag: Nag, now: Long, zone: TimeZone, onEdit: () -> Unit,
     onShare: () -> Unit, onDone: () -> Unit, onStart: () -> Unit, onSnooze: (Int) -> Unit,
-    onReopen: () -> Unit, onArchive: () -> Unit, onDuplicate: () -> Unit, onDelete: () -> Unit) {
+    onReopen: () -> Unit, onArchive: () -> Unit, onDuplicate: () -> Unit, onDelete: () -> Unit,
+    list: TaskList? = null, suppressed: Boolean = false, onOpenList: () -> Unit = {}) {
     val context = LocalContext.current
     var snoozeMenu by remember(nag.id) { mutableStateOf(false) }
     var moreMenu by remember(nag.id) { mutableStateOf(false) }
     LazyColumn(contentPadding = PaddingValues(24.dp, 16.dp, 24.dp, 96.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Text(nag.title, style = MaterialTheme.typography.headlineMedium) }
-        item { Text(status(nag, now, zone)) }
+        item { Text(status(nag, now, zone, suppressed)) }
+        nag.window?.let { window -> item { Text(window.summary(::timeText)) } }
         if (nag.notes.isNotBlank()) item { Text(nag.notes) }
+        if (list != null) item {
+            OutlinedButton(onClick = onOpenList) { Text("☑️ ${list.title} · ${list.done}/${list.total}") }
+        }
         if (nag.link != null) {
             val uri = Uri.parse(nag.link)
             if (uri.scheme?.lowercase() in setOf("http", "https")) item {

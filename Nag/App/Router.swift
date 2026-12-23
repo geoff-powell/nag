@@ -19,6 +19,7 @@ struct IncomingDraft: Identifiable {
 final class Router {
     enum Tab: Hashable {
         case nags
+        case lists
         case locks
         case settings
     }
@@ -30,6 +31,8 @@ final class Router {
     var proof: PresentedID?
     /// A nag to bring to attention in the list.
     var focusedTask: UUID?
+    /// The task lists screen's navigation: a list's ID when one is open.
+    var listPath: [UUID] = []
     /// A nag from a link, shown in the editor so nothing is added without the user seeing it.
     var incoming: IncomingDraft?
     /// Presents an empty editor for a new nag.
@@ -60,6 +63,12 @@ final class Router {
         resetPresentation()
         tab = .nags
         focusedTask = taskID
+    }
+
+    func showList(_ listID: UUID) {
+        resetPresentation()
+        tab = .lists
+        listPath = [listID]
     }
 
     func showNewNag() {
