@@ -480,6 +480,16 @@ import Testing
         #expect(list.findItem("bins") == .failure(.ambiguous(["Bins", "Bins"])))
     }
 
+    @Test func findItemPrefersAnExactTitleOverAPartialOneInTheOtherState() throws {
+        var list = TaskList(title: "L")
+        let milk = list.addItem("Buy milk", now: Fixture.date(28, 9))!
+        let eggs = list.addItem("Buy milk and eggs", now: Fixture.date(28, 9))!
+        list.setItem(milk.id, done: true, now: Fixture.date(28, 10))
+        #expect(try list.findItem("Buy milk", done: true).get().id == milk.id)
+        #expect(try list.findItem("Buy milk", done: false).get().id == milk.id)
+        #expect(try list.findItem("eggs", done: true).get().id == eggs.id)
+    }
+
     @Test func tagNamedCreatesOnce() {
         var state = NagState()
         let a = state.tag(named: "Work", creatingAt: Fixture.date(28, 9))
@@ -493,10 +503,13 @@ import Testing
         let store = SharedStore(directory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
         let list = TaskList(title: "L")
         store.update { $0.lists = [list] }
-        let saved = try NagActions.addListItems(["A", "B"], listID: list.id, store: store, now: Fixture.date(28, 9))
+        let (saved, added) = try NagActions.addListItems(["A", "B", " "], listID: list.id, store: store, now: Fixture.date(28, 9))
         #expect(saved.items.map(\.title) == ["A", "B"])
+        #expect(added.map(\.title) == ["A", "B"])
         let ticked = try NagActions.setListItem(nil, listID: list.id, store: store, now: Fixture.date(28, 10))
         #expect(ticked.title == "A")
+        #expect(throws: NagActions.Failure.alreadyDone) { try NagActions.setListItem(ticked.id, listID: list.id, store: store) }
+        #expect(throws: NagActions.Failure.alreadyOpen) { try NagActions.setListItem(saved.items[1].id, listID: list.id, done: false, store: store) }
         let back = try NagActions.setListItem(ticked.id, listID: list.id, done: false, store: store, now: Fixture.date(28, 11))
         #expect(!back.isDone)
         #expect(throws: NagActions.Failure.noSuchTask) { try NagActions.setListItem(UUID(), listID: list.id, store: store) }

@@ -427,6 +427,17 @@ extension TaskList {
     /// The task `text` names: its ID or its title. Open tasks are preferred when `done` is false, done
     /// ones when it's true.
     public func findItem(_ text: String, done: Bool? = nil) -> Result<TaskItem, ListLookupError> {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let uuid = UUID(uuidString: trimmed), let match = items.first(where: { $0.id == uuid }) { return .success(match) }
+        let exact = items.filter { $0.title.localizedCaseInsensitiveCompare(trimmed) == .orderedSame }
+        if exact.count == 1 { return .success(exact[0]) }
+        if exact.count > 1 {
+            if let done {
+                let narrowed = exact.filter { $0.isDone == done }
+                if narrowed.count == 1 { return .success(narrowed[0]) }
+            }
+            return .failure(.ambiguous(exact.map(\.title)))
+        }
         if let done {
             let preferred = items.filter { $0.isDone == done }
             let found = lookUp(text, in: preferred, id: \.id, title: \.title)

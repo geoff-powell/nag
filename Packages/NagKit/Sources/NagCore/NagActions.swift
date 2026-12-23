@@ -15,6 +15,8 @@ public enum NagActions {
         case noSuchTask
         case noTaskTitle
         case nothingOpen
+        case alreadyDone
+        case alreadyOpen
     }
 
     @discardableResult
@@ -89,19 +91,19 @@ public enum NagActions {
         return try result.get()
     }
 
-    /// Adds tasks to the end of a list. Returns the list as saved.
+    /// Adds tasks to the end of a list. Returns the list as saved and the tasks actually added.
     @discardableResult
     public static func addListItems(
         _ titles: [String],
         listID: UUID,
         store: SharedStore = .shared,
         now: Date = .now
-    ) throws(Failure) -> TaskList {
-        let result: Result<TaskList, Failure> = store.update { state in
+    ) throws(Failure) -> (list: TaskList, added: [TaskItem]) {
+        let result: Result<(list: TaskList, added: [TaskItem]), Failure> = store.update { state in
             guard let index = state.lists.firstIndex(where: { $0.id == listID }) else { return .failure(.noSuchList) }
             let added = titles.compactMap { state.lists[index].addItem($0, now: now) }
             guard !added.isEmpty else { return .failure(.noTaskTitle) }
-            return .success(state.lists[index])
+            return .success((state.lists[index], added))
         }
         return try result.get()
     }
@@ -122,7 +124,9 @@ public enum NagActions {
                 return state.tickNextItem(inList: listID, at: now).map { .success($0) } ?? .failure(.nothingOpen)
             }
             guard list.item(itemID) != nil else { return .failure(.noSuchTask) }
-            state.setItem(itemID, inList: listID, done: done, at: now)
+            guard state.setItem(itemID, inList: listID, done: done, at: now) else {
+                return .failure(done ? .alreadyDone : .alreadyOpen)
+            }
             return state.list(listID)?.item(itemID).map { .success($0) } ?? .failure(.noSuchTask)
         }
         return try result.get()
@@ -169,6 +173,8 @@ extension NagActions.Failure: LocalizedError {
         case .noSuchTask: "That task isn't on the list anymore."
         case .noTaskTitle: "The task needs a name."
         case .nothingOpen: "Everything on that list is done."
+        case .alreadyDone: "That task is already done."
+        case .alreadyOpen: "That task is already open."
         }
     }
 }
