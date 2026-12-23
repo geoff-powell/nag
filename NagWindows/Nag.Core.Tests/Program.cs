@@ -281,6 +281,7 @@ try
     });
 }
 finally { if (Directory.Exists(updateRoot)) Directory.Delete(updateRoot, true); }
+Check("shared core conformance fixtures", Conformance.RunAll);
 Console.WriteLine($"{passed} checks passed.");
 
 sealed class FakeHandler(Func<string, byte[]> respond) : HttpMessageHandler

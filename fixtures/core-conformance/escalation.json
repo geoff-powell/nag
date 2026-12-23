@@ -1,0 +1,79 @@
+{
+  "rule": "escalation",
+  "description": "Seconds between nags once a nag has been overdue for overdueSeconds, and the overdue time at which the interval next tightens.",
+  "cases": [
+    {
+      "name": "steady never changes",
+      "input": { "escalation": "steady", "baseSeconds": 900, "overdueSeconds": 7200 },
+      "expect": { "intervalSeconds": 900, "nextTighteningSeconds": null }
+    },
+    {
+      "name": "gentle starts at the base interval",
+      "input": { "escalation": "gentle", "baseSeconds": 900, "overdueSeconds": 0 },
+      "expect": { "intervalSeconds": 900, "nextTighteningSeconds": 3600 }
+    },
+    {
+      "name": "gentle holds until a full hour overdue",
+      "input": { "escalation": "gentle", "baseSeconds": 900, "overdueSeconds": 3599 },
+      "expect": { "intervalSeconds": 900, "nextTighteningSeconds": 3600 }
+    },
+    {
+      "name": "gentle tightens by a quarter at one hour",
+      "input": { "escalation": "gentle", "baseSeconds": 900, "overdueSeconds": 3600 },
+      "expect": { "intervalSeconds": 675, "nextTighteningSeconds": 7200 }
+    },
+    {
+      "name": "gentle keeps fractional seconds",
+      "input": { "escalation": "gentle", "baseSeconds": 900, "overdueSeconds": 7200 },
+      "expect": { "intervalSeconds": 506.25, "nextTighteningSeconds": 10800 }
+    },
+    {
+      "name": "gentle stops at half the base interval",
+      "input": { "escalation": "gentle", "baseSeconds": 900, "overdueSeconds": 10800 },
+      "expect": { "intervalSeconds": 450, "nextTighteningSeconds": null }
+    },
+    {
+      "name": "relentless halves every 30 minutes",
+      "input": { "escalation": "relentless", "baseSeconds": 900, "overdueSeconds": 1800 },
+      "expect": { "intervalSeconds": 450, "nextTighteningSeconds": 3600 }
+    },
+    {
+      "name": "relentless keeps fractional seconds",
+      "input": { "escalation": "relentless", "baseSeconds": 900, "overdueSeconds": 5400 },
+      "expect": { "intervalSeconds": 112.5, "nextTighteningSeconds": 7200 }
+    },
+    {
+      "name": "relentless stops at one minute",
+      "input": { "escalation": "relentless", "baseSeconds": 900, "overdueSeconds": 7200 },
+      "expect": { "intervalSeconds": 60, "nextTighteningSeconds": null }
+    },
+    {
+      "name": "relentless at the one-minute floor never tightens",
+      "input": { "escalation": "relentless", "baseSeconds": 60, "overdueSeconds": 0 },
+      "expect": { "intervalSeconds": 60, "nextTighteningSeconds": null }
+    },
+    {
+      "name": "relentless after a day overdue with the longest base",
+      "input": { "escalation": "relentless", "baseSeconds": 86400, "overdueSeconds": 86400 },
+      "expect": { "intervalSeconds": 60, "nextTighteningSeconds": null }
+    },
+    {
+      "name": "negative overdue counts as not overdue",
+      "input": { "escalation": "gentle", "baseSeconds": 900, "overdueSeconds": -600 },
+      "expect": { "intervalSeconds": 900, "nextTighteningSeconds": 3600 },
+      "skip": { "kotlin": "Kotlin derives overdue from lastAlert minus nag start and clamps it, so a negative value can't be passed in." }
+    },
+    {
+      "name": "a zero base interval is raised to one minute",
+      "input": { "escalation": "steady", "baseSeconds": 0, "overdueSeconds": 0 },
+      "expect": { "intervalSeconds": 60, "nextTighteningSeconds": null },
+      "divergence": { "csharp": "Steady returns IntervalMinutes unclamped (0). Validate() rejects 0 before it is stored.", "kotlin": "Steady returns the base unclamped (0). Nothing validates interval." }
+    },
+    {
+      "name": "a base under a minute is raised to one minute",
+      "input": { "escalation": "gentle", "baseSeconds": 30, "overdueSeconds": 0 },
+      "expect": { "intervalSeconds": 60, "nextTighteningSeconds": null },
+      "skip": { "csharp": "Intervals are whole minutes.", "kotlin": "Intervals are whole minutes." }
+    }
+  ]
+}

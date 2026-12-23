@@ -1,0 +1,49 @@
+# Core conformance fixtures
+
+Language-neutral input and output cases for Nag's core rules. The Swift (`NagCore`), C# (`Nag.Core`) and
+Kotlin (`NagAndroid/core`) implementations each run every file here, as does the KMP prototype in
+`spikes/kmp-core`. See issue #41.
+
+Swift is the reference: `expect` is what `NagCore` does, except where a `swift` divergence marks a bug
+in `NagCore` itself. Those cases expect the intended behaviour. Cases where Swift's daylight saving
+behaviour was characterized rather than designed say so in their `note`.
+
+## Format
+
+```json
+{
+  "rule": "escalation",
+  "zone": "America/New_York",
+  "cases": [
+    {
+      "name": "gentle tightens after an hour",
+      "input": {},
+      "expect": {},
+      "skip": { "csharp": "why this implementation can't express the case" },
+      "divergence": { "kotlin": "how and why this implementation differs" }
+    }
+  ]
+}
+```
+
+- Times are ISO 8601 instants with an offset. Compare them as instants.
+- `zone` is the IANA time zone for wall-clock rules. Files without one don't depend on a zone.
+- Implementation keys are `swift`, `csharp`, `kotlin` and `kmp`.
+- `skip`: the implementation has no way to represent the input. The runner reports it and moves on.
+- `divergence`: a known behaviour difference, recorded rather than fixed. The runner still runs the case
+  and reports what it got. It fails if the case now matches, so the entry gets removed.
+- An implementation compares only the `expect` fields it can compute. C#, for example, has no
+  `nextTighteningSeconds`.
+- Any other mismatch fails the runner's test suite.
+
+## Runners
+
+| Implementation | Runner | Command |
+| --- | --- | --- |
+| Swift | `Packages/NagKit/Tests/NagCoreTests/ConformanceTests.swift` | `swift test --package-path Packages/NagKit --filter Conformance` |
+| C# | `NagWindows/Nag.Core.Tests/Conformance.cs` | `TZ=America/New_York dotnet run --project NagWindows/Nag.Core.Tests` |
+| Kotlin | `NagAndroid/core/src/jvmTest/.../ConformanceTest.kt` | `./gradlew :core:jvmTest` in `NagAndroid` |
+| KMP prototype | `spikes/kmp-core` | see `spikes/kmp-core/README.md` |
+
+C# reads wall-clock times in the process's local zone. Its runner skips zoned files unless the local zone
+matches `zone`, and says so.
