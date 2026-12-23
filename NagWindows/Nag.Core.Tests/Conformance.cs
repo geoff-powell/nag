@@ -74,8 +74,15 @@ static class Conformance
         if (file.RootElement.TryGetProperty("zone", out var zone)
             && !TimeZoneInfo.Local.HasSameRules(TimeZoneInfo.FindSystemTimeZoneById(zone.GetString()!)))
         {
-            // Nag.Core reads wall-clock times in the local zone.
-            Console.WriteLine($"SKIP {name}: needs the local time zone to be {zone.GetString()}, not {TimeZoneInfo.Local.Id}");
+            // Nag.Core reads wall-clock times in the local zone. Where conformance is required (the zoned
+            // CI step sets NAG_REQUIRE_CONFORMANCE), a wrong zone is a failure, not a skip.
+            string message = $"{name}: needs the local time zone to be {zone.GetString()}, not {TimeZoneInfo.Local.Id}";
+            if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("NAG_REQUIRE_CONFORMANCE")))
+            {
+                failures.Add(message);
+                return failures;
+            }
+            Console.WriteLine($"SKIP {message}");
             return failures;
         }
         foreach (var testCase in file.RootElement.GetProperty("cases").EnumerateArray())
@@ -104,7 +111,15 @@ static class Conformance
                 else failures.Add($"{name}: {caseName}: {report}");
             }
             else if (mismatched.SetEquals(divergence.Value.Fields))
-                Console.WriteLine($"KNOWN {name}: {caseName} ({divergence.Value.Reason}) {report}");
+            {
+                // Optional pinned values: a known divergence must still produce exactly these.
+                var unpinned = divergence.Value.Actual
+                    .Where(p => !actual.ContainsKey(p.Name) || !Matches(p.Value, actual[p.Name]))
+                    .Select(p => $"{p.Name}: pinned {p.Value}, got {(actual.TryGetValue(p.Name, out var v) ? v ?? "null" : "not produced")}")
+                    .ToList();
+                if (unpinned.Count == 0) Console.WriteLine($"KNOWN {name}: {caseName} ({divergence.Value.Reason}) {report}");
+                else failures.Add($"{name}: {caseName}: known divergence changed: {string.Join("; ", unpinned)}");
+            }
             else
             {
                 var fixedFields = divergence.Value.Fields.Except(mismatched).Order().ToList();
@@ -133,9 +148,11 @@ static class Conformance
         testCase.TryGetProperty(kind, out var reasons) && reasons.TryGetProperty(Implementation, out var reason)
             ? reason.GetString() : null;
 
-    static (HashSet<string> Fields, string Reason)? Divergence(JsonElement testCase) =>
+    static (HashSet<string> Fields, string Reason, List<JsonProperty> Actual)? Divergence(JsonElement testCase) =>
         testCase.TryGetProperty("divergence", out var all) && all.TryGetProperty(Implementation, out var entry)
-            ? (entry.GetProperty("fields").EnumerateArray().Select(f => f.GetString()!).ToHashSet(), entry.GetProperty("reason").GetString()!)
+            ? (entry.GetProperty("fields").EnumerateArray().Select(f => f.GetString()!).ToHashSet(),
+               entry.GetProperty("reason").GetString()!,
+               entry.TryGetProperty("actual", out var pinned) ? pinned.EnumerateObject().ToList() : [])
             : null;
 
     static DateTimeOffset? Time(JsonElement input, string key) =>

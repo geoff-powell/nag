@@ -102,11 +102,16 @@ class ConformanceTest {
             val divergence = case["divergence"]?.jsonObject?.get(IMPLEMENTATION)?.jsonObject
             val declared = divergence?.get("fields")?.jsonArray?.map { it.jsonPrimitive.content }?.toSet().orEmpty()
             val report = mismatched.sorted().joinToString("; ", transform = ::detail)
+            val pinned = divergence?.get("actual")?.jsonObject.orEmpty()
+            val unpinned = pinned.keys.filter { key -> key !in actual || !matches(pinned.getValue(key), actual[key]) }
             when {
                 divergence == null && mismatched.isEmpty() -> println("PASS $name: $caseName")
                 divergence == null -> failures += "$name: $caseName: $report"
-                mismatched == declared ->
+                mismatched == declared && unpinned.isEmpty() ->
                     println("KNOWN $name: $caseName (${divergence.string("reason")}) $report")
+                mismatched == declared ->
+                    failures += "$name: $caseName: known divergence changed: " +
+                        unpinned.sorted().joinToString("; ") { "$it: pinned ${pinned.getValue(it)}, got ${describe(actual[it])}" }
                 else -> {
                     val fixed = (declared - mismatched).sorted()
                     val extra = (mismatched - declared).sorted()

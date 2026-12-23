@@ -107,11 +107,17 @@ enum Conformance {
             let divergence = testCase["divergence"].flatMap { ($0 as? [String: Any])?[implementation] as? [String: Any] }
             let declared = Set((divergence?["fields"] as? [String]) ?? [])
             let reason = divergence?["reason"] as? String ?? ""
+            // Optional pinned observed values: a known divergence must still produce exactly these.
+            let pinned = divergence?["actual"] as? [String: Any] ?? [:]
+            let unpinned = pinned.keys.sorted().filter { key in actual[key].map { !matches(pinned[key]!, $0) } ?? true }
             if divergence == nil {
                 if mismatches.isEmpty { print("PASS \(name): \(caseName)") }
                 else { Issue.record("\(name): \(caseName): \(report)") }
-            } else if mismatches == declared {
+            } else if mismatches == declared, unpinned.isEmpty {
                 print("KNOWN \(name): \(caseName) (\(reason)) \(report)")
+            } else if mismatches == declared {
+                let details = unpinned.map { "\($0): pinned \(pinned[$0]!), got \(actual[$0].map(describe) ?? "nothing")" }
+                Issue.record("\(name): \(caseName): known divergence changed: \(details.joined(separator: "; "))")
             } else {
                 let fixed = declared.subtracting(mismatches).sorted()
                 let extra = mismatches.subtracting(declared).sorted().map(detail)

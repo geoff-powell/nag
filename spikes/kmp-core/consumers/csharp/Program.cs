@@ -39,17 +39,21 @@ foreach (var (name, input, expect) in Cases("snooze"))
     int count = input.GetProperty("snoozeCount").GetInt32();
     long until = Millis(input, "snoozedUntil") ?? Native.NoTime;
     int canSnooze = Native.CanSnooze(startAt, finished, archived, max, count, now);
+    int status = Native.Ok;
+    bool expectedCan = expect.GetProperty("canSnooze").GetBoolean();
     if (input.GetProperty("action").GetString() == "snooze")
     {
-        int status = Native.Snooze(startAt, finished, archived, max, count, until, now,
+        status = Native.Snooze(startAt, finished, archived, max, count, until, now,
             input.GetProperty("snoozeMinutes").GetInt32(), out int newCount, out long newUntil);
         if (status == Native.Ok) (count, until) = (newCount, newUntil);
     }
     else (count, until) = (0, Native.NoTime);
-    bool ok = canSnooze == (expect.GetProperty("canSnooze").GetBoolean() ? 1 : 0)
+    bool statusOk = input.GetProperty("action").GetString() != "snooze"
+        || status == (expectedCan ? Native.Ok : Native.NotAllowed);
+    bool ok = statusOk && canSnooze == (expectedCan ? 1 : 0)
         && count == expect.GetProperty("snoozeCount").GetInt32()
         && until == (Millis(expect, "snoozedUntil") ?? Native.NoTime);
-    Check("snooze: " + name, ok, $"canSnooze {canSnooze}, count {count}, until {until}");
+    Check("snooze: " + name, ok, $"status {status}, canSnooze {canSnooze}, count {count}, until {until}");
 }
 
 Check("an unknown escalation is an invalid argument", Native.EscalationInterval(9, 900, 0, out _) == Native.InvalidArgument);
@@ -67,15 +71,21 @@ Check("JSON snooze keeps non-ASCII text intact",
 
 // Kotlin/Native attaches each new OS thread on its first call. Results must not depend on the thread.
 int threadMismatches = 0;
-Parallel.For(0, 16, new ParallelOptions { MaxDegreeOfParallelism = 16 }, worker =>
+using (var barrier = new Barrier(16))
 {
-    for (int i = 0; i < 20_000; i++)
+    var workers = Enumerable.Range(0, 16).Select(_ => new Thread(() =>
     {
-        Native.EscalationInterval(2, 900, 1800 * (i % 4), out double value);
-        if (value != new[] { 900d, 450, 225, 112.5 }[i % 4]) Interlocked.Increment(ref threadMismatches);
-        if (i % 100 == 0) Native.SnoozeJson("""{"state":{"startAt":0},"now":0,"minutes":10}""");
-    }
-});
+        barrier.SignalAndWait();
+        for (int i = 0; i < 20_000; i++)
+        {
+            Native.EscalationInterval(2, 900, 1800 * (i % 4), out double value);
+            if (value != new[] { 900d, 450, 225, 112.5 }[i % 4]) Interlocked.Increment(ref threadMismatches);
+            if (i % 100 == 0) Native.SnoozeJson("""{"state":{"startAt":0},"now":0,"minutes":10}""");
+        }
+    })).ToList();
+    workers.ForEach(t => t.Start());
+    workers.ForEach(t => t.Join());
+}
 Check("320,000 calls from 16 threads agree", threadMismatches == 0, $"{threadMismatches} mismatches");
 
 // One rough timing of each path, after warming up. Not a benchmark.
