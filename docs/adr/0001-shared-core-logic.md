@@ -97,12 +97,16 @@ divergences, and will move to rule 3 once the product decision is made.
    are instants. A schedule keeps its anchor's local time of day and weekday separately from the
    current occurrence's instant. Swift deriving the time of day from the moving `startAt` is what
    causes its 02:30 to 03:00 drift.
-3. **Resolve gaps and overlaps the way RFC 5545 does (proposed, pending product decision).** A nonexistent local time uses the offset from
-   before the gap, so 02:30 becomes 03:30. A repeated local time uses the first occurrence. This matches
+3. **Resolve gaps and overlaps with a single Nag policy (proposed, pending product decision).** A nonexistent
+   local time uses the offset from before the gap, so 02:30 becomes 03:30. A repeated local time uses the
+   first occurrence. This matches RFC 5545 §3.3.5 for single DATE-TIME values, but differs from §3.3.10,
+   which drops recurrence instances at nonexistent local times. It also matches
    kotlinx-datetime; C# matches it for the gap but takes the second 01:30. Swift's current 03:00 would change, which needs a
    product decision.
 4. **End a quiet-hours window at the first moment at or after `at` whose local time is the end time.**
-   This fixes both fall-back bugs.
+   This fixes both fall-back bugs. An end time that falls in a spring-forward gap is resolved with rule 3,
+   not pushed to the next day (consistent with the spring-forward quiet-hours fixture; see
+   `docs/kmp/rule-inventory.md:134,288`).
 5. **Step through days by local date, not by adding 86,400 s.**
 6. **Pin zones and dates in tests.** Fixtures name an IANA zone and use 2026 dates. Each platform uses
    its own time zone database (Foundation on Apple, .NET's zone data on Windows, kotlinx-datetime on

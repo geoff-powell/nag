@@ -18,7 +18,7 @@ static partial class Native
     public static partial int EscalationNextTightening(int escalation, double baseSeconds, double overdueSeconds, out double boundary);
 
     [LibraryImport(Library, EntryPoint = "nag_can_snooze")]
-    public static partial int CanSnooze(long startAt, int finished, int archived, int maxSnoozes, int snoozeCount, long now);
+    public static partial int CanSnooze(long startAt, int finished, int archived, int maxSnoozes, int snoozeCount, long now, out int canSnooze);
 
     [LibraryImport(Library, EntryPoint = "nag_snooze")]
     public static partial int Snooze(

@@ -129,12 +129,22 @@ fun complete(
     NAG_OK
 }
 
-/** 1 when the nag can be snoozed, 0 when it can't. */
+/** Writes 1 to [out] when the nag can be snoozed, 0 when it can't, and returns a status code. */
 @HiddenFromObjC
 @CName("nag_can_snooze")
-fun canSnooze(startAt: Long, finished: Int, archived: Int, maxSnoozes: Int, snoozeCount: Int, now: Long): Int = guarded {
+fun canSnooze(
+    startAt: Long,
+    finished: Int,
+    archived: Int,
+    maxSnoozes: Int,
+    snoozeCount: Int,
+    now: Long,
+    out: CPointer<IntVar>?,
+): Int = guarded {
+    if (out == null) return NAG_INVALID_ARGUMENT
     val state = SnoozeState(startAt, finished != 0, archived != 0, maxSnoozes.takeIf { it >= 0 }, snoozeCount)
-    if (SnoozeRules.canSnooze(state, now)) 1 else 0
+    out.pointed.value = if (SnoozeRules.canSnooze(state, now)) 1 else 0
+    NAG_OK
 }
 
 /**

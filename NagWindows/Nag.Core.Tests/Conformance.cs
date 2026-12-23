@@ -10,7 +10,10 @@ static class Conformance
     public static void RunAll()
     {
         var failures = new List<string>();
-        failures.AddRange(Run("escalation", input =>
+        var evaluators = new Dictionary<string, (Func<JsonElement, Dictionary<string, object?>> Evaluate, string[]? Unproduced)>();
+        void Register(string name, Func<JsonElement, Dictionary<string, object?>> evaluate, string[]? unproduced = null) =>
+            evaluators[name] = (evaluate, unproduced);
+        Register("escalation", input =>
         {
             var reminder = new Reminder
             {
@@ -19,8 +22,8 @@ static class Conformance
                 Due = Reference.LocalDateTime.AddSeconds(-input.GetProperty("overdueSeconds").GetDouble()),
             };
             return new() { ["intervalSeconds"] = reminder.NotificationInterval(Reference) * 60 };
-        }, unproduced: ["nextTighteningSeconds"]));
-        failures.AddRange(Run("snooze", input =>
+        }, unproduced: ["nextTighteningSeconds"]);
+        Register("snooze", input =>
         {
             var now = Time(input, "now")!.Value;
             var reminder = new Reminder
@@ -39,8 +42,8 @@ static class Conformance
             if (input.GetProperty("action").GetString() == "snooze") Attempt(() => reminder.Snooze(now));
             else reminder.Complete(now);
             return new() { ["canSnooze"] = canSnooze, ["snoozeCount"] = reminder.SnoozeCount, ["snoozedUntil"] = reminder.SnoozedUntil };
-        }));
-        failures.AddRange(Run("quiet-hours", input =>
+        });
+        Register("quiet-hours", input =>
         {
             var settings = new Settings
             {
@@ -49,8 +52,8 @@ static class Conformance
                 QuietEndHour = input.GetProperty("endMinute").GetInt32() / 60,
             };
             return new() { ["quiet"] = settings.IsQuiet(Time(input, "at")!.Value) };
-        }, unproduced: ["nextAllowed"]));
-        failures.AddRange(Run("recurrence", input =>
+        }, unproduced: ["nextAllowed"]);
+        Register("recurrence", input =>
         {
             var reminder = new Reminder
             {
@@ -63,7 +66,17 @@ static class Conformance
                 ? new DateTimeOffset(reminder.Due, TimeZoneInfo.Local.GetUtcOffset(reminder.Due))
                 : "threw: " + error.Message;
             return new() { ["finished"] = reminder.Finished, ["startAt"] = startAt, ["threw"] = error is not null };
-        }));
+        });
+
+        var files = System.IO.Directory.GetFiles(Directory(), "*.json")
+            .Select(f => Path.GetFileNameWithoutExtension(f)).Order().ToList();
+        foreach (var name in files)
+        {
+            if (evaluators.TryGetValue(name, out var e)) failures.AddRange(Run(name, e.Evaluate, e.Unproduced));
+            else failures.Add($"{name}: fixture file has no registered evaluator");
+        }
+        foreach (var name in evaluators.Keys.Except(files).Order())
+            failures.Add($"{name}: evaluator registered but fixture file not found");
         if (failures.Count > 0) throw new Exception(string.Join(Environment.NewLine, failures));
     }
 
