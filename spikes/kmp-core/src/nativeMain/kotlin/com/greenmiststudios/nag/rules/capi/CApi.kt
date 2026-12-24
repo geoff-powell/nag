@@ -149,17 +149,21 @@ fun canSnooze(
 
 /**
  * Takes and returns UTF-8 JSON (see JsonApi). The caller owns the returned string and must release it
- * with nag_free. Returns null only if the request pointer is null.
+ * with nag_free. Returns null if the request pointer is null or the library fails to produce a response.
  */
 @HiddenFromObjC
 @CName("nag_snooze_json")
 fun snoozeJson(request: CPointer<ByteVar>?): CPointer<ByteVar>? {
     request ?: return null
-    val bytes = JsonApi.snooze(request.toKString()).encodeToByteArray()
-    val result = nativeHeap.allocArray<ByteVar>(bytes.size + 1)
-    bytes.forEachIndexed { index, byte -> result[index] = byte }
-    result[bytes.size] = 0
-    return result
+    return try {
+        val bytes = JsonApi.snooze(request.toKString()).encodeToByteArray()
+        val result = nativeHeap.allocArray<ByteVar>(bytes.size + 1)
+        bytes.forEachIndexed { index, byte -> result[index] = byte }
+        result[bytes.size] = 0
+        result
+    } catch (e: Throwable) {
+        null
+    }
 }
 
 /** Releases a string returned by this library. Passing null does nothing. */
