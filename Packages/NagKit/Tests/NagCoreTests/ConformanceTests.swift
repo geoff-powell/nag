@@ -5,6 +5,15 @@ import Testing
 /// Runs the language-neutral cases in `fixtures/core-conformance`, which the C#, Kotlin and KMP prototype
 /// implementations run too. Swift is the reference, so every case must match here.
 @Suite struct ConformanceTests {
+    /// Fixture files this runner evaluates; a new fixture must be added here and given a test below.
+    static let rules: Set<String> = ["escalation", "snooze", "quiet-hours", "recurrence"]
+
+    @Test func everyFixtureFileHasAnEvaluator() throws {
+        let files = try FileManager.default.contentsOfDirectory(atPath: Conformance.directory.path)
+        let found = Set(files.filter { $0.hasSuffix(".json") }.map { String($0.dropLast(".json".count)) })
+        #expect(found == Self.rules, "fixtures without an evaluator: \(found.subtracting(Self.rules).sorted()); evaluators without a fixture: \(Self.rules.subtracting(found).sorted())")
+    }
+
     @Test func escalation() throws {
         try Conformance.run("escalation") { input, _ in
             let escalation = try #require(Escalation(rawValue: input.string("escalation")))

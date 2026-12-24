@@ -27,6 +27,14 @@ import kotlin.time.Instant
  */
 class ConformanceTest {
     @Test
+    fun everyFixtureFileHasAnEvaluator() {
+        val found = fixtures.listFiles { file -> file.extension == "json" }.orEmpty().map { it.nameWithoutExtension }.toSet()
+        if (found != RULES) {
+            fail("fixtures without an evaluator: ${(found - RULES).sorted()}; evaluators without a fixture: ${(RULES - found).sorted()}")
+        }
+    }
+
+    @Test
     fun escalation() = run("escalation", unproduced = setOf("nextTighteningSeconds")) { input, _ ->
         val start = 0L
         val nag = Nag(
@@ -142,6 +150,9 @@ class ConformanceTest {
 
     private companion object {
         const val IMPLEMENTATION = "kotlin"
+
+        // Fixture files this runner evaluates; a new fixture must be added here and given a test above.
+        val RULES = setOf("escalation", "snooze", "quiet-hours", "recurrence")
 
         // Gradle runs tests from the module directory, NagAndroid/core.
         val fixtures: File = File("../../fixtures/core-conformance").canonicalFile
