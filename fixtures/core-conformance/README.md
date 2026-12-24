@@ -46,9 +46,25 @@ behaviour was characterized rather than designed say so in their `note`.
 | Implementation | Runner | Command |
 | --- | --- | --- |
 | Swift | `Packages/NagKit/Tests/NagCoreTests/ConformanceTests.swift` | `swift test --package-path Packages/NagKit --filter Conformance` |
-| C# | `NagWindows/Nag.Core.Tests/Conformance.cs` | `TZ=America/New_York dotnet run --project NagWindows/Nag.Core.Tests` |
+| C# | `NagWindows/Nag.Core.Tests/Conformance.cs` | macOS/Linux: `TZ=America/New_York dotnet run --project NagWindows/Nag.Core.Tests` (Windows: see below) |
 | Kotlin | `NagAndroid/core/src/jvmTest/.../ConformanceTest.kt` | `./gradlew :core:jvmTest` in `NagAndroid` |
 | KMP prototype | `spikes/kmp-core` | see `spikes/kmp-core/README.md` |
 
 C# reads wall-clock times in the process's local zone. Its runner skips zoned files unless the local zone
-matches `zone`, and says so.
+matches `zone`, and says so. Setting `NAG_REQUIRE_CONFORMANCE=1` turns those skips into failures, as CI does.
+
+macOS/Linux:
+
+```sh
+TZ=America/New_York NAG_REQUIRE_CONFORMANCE=1 dotnet run --project NagWindows/Nag.Core.Tests
+```
+
+.NET on Windows ignores `TZ`, so set the system zone instead (PowerShell):
+
+```powershell
+tzutil /s "Eastern Standard Time"
+$env:NAG_REQUIRE_CONFORMANCE = '1'
+dotnet run --project NagWindows/Nag.Core.Tests
+```
+
+Restore your zone afterwards; `tzutil /g` shows the current one, so note it before changing it.
