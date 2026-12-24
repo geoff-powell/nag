@@ -350,8 +350,14 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
-      - name: Core regression checks
-        run: dotnet run --project NagWindows/Nag.Core.Tests -c Release
+      # The shared conformance fixtures use wall-clock times in America/New_York. Packaging runs after this
+      # in that zone; build.ps1 and write-update-manifest.ps1 don't read the clock or zone.
+      - name: Core regression checks in a daylight-saving zone
+        run: |
+          tzutil /s "Eastern Standard Time"
+          if ((tzutil /g) -ne 'Eastern Standard Time') { exit 1 }
+          $env:NAG_REQUIRE_CONFORMANCE = '1'
+          dotnet run --project NagWindows/Nag.Core.Tests -c Release
 
       # The build number goes into the exe, so an installed copy knows whether the latest release is newer.
       - name: Package the app

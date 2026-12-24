@@ -66,6 +66,21 @@ class NagRulesTest {
         assertEquals(now + 675_000L, nag.copy(escalation = Escalation.Gentle).reminder(now, null, utc))
         assertEquals(now + 75_000L, nag.copy(escalation = Escalation.Relentless).reminder(now, null, utc))
     }
+
+    // Pins Android's current behaviour, which differs from Swift (see docs/kmp/rule-inventory.md, section 2):
+    // overdue time runs from the nag start after a snooze or work window, not from the occurrence start.
+    @Test
+    fun escalationRestartsAfterSnoozeAndWorkWindow() {
+        val due = at("2026-01-31T09:00:00Z")
+        val lastAlert = due + 90 * 60_000L
+        val nag = Nag("1", "Reminder", Schedule(due), interval = 15, escalation = Escalation.Relentless, lastAlert = lastAlert)
+        // 90 minutes overdue from due: three halvings.
+        assertEquals(lastAlert + 112_500L, nag.reminder(lastAlert, null, utc))
+        // Snoozed until 60 minutes after due: 30 minutes overdue, one halving.
+        assertEquals(lastAlert + 450_000L, nag.copy(snoozed = due + 60 * 60_000L).reminder(lastAlert, null, utc))
+        // Started 10 minutes after due with a 25-minute work window: 55 minutes overdue, one halving.
+        assertEquals(lastAlert + 450_000L, nag.copy(started = due + 10 * 60_000L, workMinutes = 25).reminder(lastAlert, null, utc))
+    }
     @Test
     fun groupsFollowAppleOccurrenceStatus() {
         val now = at("2026-01-31T09:00:00Z")
