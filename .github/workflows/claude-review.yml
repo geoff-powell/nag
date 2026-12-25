@@ -37,6 +37,7 @@ jobs:
           persist-credentials: false
 
       - name: Claude Code Action Official
+        id: claude
         if: steps.config.outputs.enabled == 'true'
         uses: anthropics/claude-code-action@v1
         with:
@@ -53,3 +54,19 @@ jobs:
             actionable findings, say so briefly.
           claude_args: >-
             --allowedTools "Read,Glob,Grep,Bash(gh pr diff:*),Bash(gh pr comment:*)"
+
+      - name: Diagnose Claude API errors
+        if: failure() && steps.claude.outcome == 'failure'
+        env:
+          REPORT: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          report="${REPORT:-$RUNNER_TEMP/claude-execution-output.json}"
+          [[ -s "$report" ]] || exit 0
+          # Only print fixed messages. The execution report can include sensitive data.
+          result=$(jq -r '.. | objects | select(.type == "result") | .result // empty' "$report")
+          case "${result,,}" in
+            *credit*|*billing*) echo "::error::Check the Anthropic API credit balance and billing settings." ;;
+            *401*|*invalid*key*|*authentication*) echo "::error::Check the ANTHROPIC_API_KEY secret." ;;
+            *429*|*rate*limit*) echo "::error::Anthropic API rate limit reached." ;;
+            *403*|*model*access*) echo "::error::Check Anthropic workspace and model permissions." ;;
+          esac
