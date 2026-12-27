@@ -230,6 +230,36 @@ extension NagTask {
         isRepeating ? startAt >= calendar.endOfDay(for: now) : completedAt != nil
     }
 
+    /// This nag was marked done on `now`'s calendar day.
+    public func wasCompleted(on now: Date, calendar: Calendar) -> Bool {
+        lastCompletedAt.map { calendar.isDate($0, inSameDayAs: now) } == true
+    }
+
+    /// Completed today, and the next time window is still ahead. The list shows a yellow recurring
+    /// arrow for this, rather than a finished check.
+    public func isDoneTodayAwaitingNextWindow(at now: Date, calendar: Calendar) -> Bool {
+        activeWindow != nil
+            && !isArchived
+            && wasCompleted(on: now, calendar: calendar)
+            && !isOutstanding(at: now)
+            && startAt > now
+    }
+
+    /// The leading check looks finished: a one-off that's done, or a repeating nag completed today
+    /// that isn't waiting for its next time window. Newly created nags with nothing due today stay open.
+    public func showsFinishedCheck(at now: Date, calendar: Calendar) -> Bool {
+        isFinished || (wasCompleted(on: now, calendar: calendar) && isSatisfied(at: now, calendar: calendar)
+            && !isDoneTodayAwaitingNextWindow(at: now, calendar: calendar))
+    }
+
+    /// How the nag list's leading control should look, ignoring a required key scan.
+    public func checkMark(at now: Date, calendar: Calendar) -> NagCheckMark {
+        if isArchived { return .archived }
+        if isDoneTodayAwaitingNextWindow(at: now, calendar: calendar) { return .doneTodayNextWindow }
+        if showsFinishedCheck(at: now, calendar: calendar) { return .finished }
+        return .open
+    }
+
     /// Done is available: one-off nags until finished, repeating nags for today's or an overdue occurrence.
     public func canComplete(at now: Date, calendar: Calendar) -> Bool {
         !isArchived && (isRepeating ? startAt < calendar.endOfDay(for: now) : completedAt == nil)
@@ -312,4 +342,13 @@ extension NagTask {
         updatedAt = now
         return true
     }
+}
+
+/// The nag list's leading check: empty until done, a finished check, or a recurring arrow after a
+/// windowed nag is done for today.
+public enum NagCheckMark: Equatable, Sendable {
+    case archived
+    case finished
+    case doneTodayNextWindow
+    case open
 }

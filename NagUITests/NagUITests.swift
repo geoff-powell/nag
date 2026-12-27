@@ -8,6 +8,8 @@ import XCTest
 /// - "Water the plants": one-off, starts in 2 hours.
 /// - "Stretch": daily, done earlier today.
 /// - "File taxes": one-off, finished.
+/// - "Stand up": time window, done earlier today, next window tomorrow.
+/// - "Hydrate": time window, never completed, next window tomorrow.
 ///
 /// Set `NAG_UI_PAUSE` (seconds) to hold after each step, for screen recordings. From the command line:
 /// `TEST_RUNNER_NAG_UI_PAUSE=1 xcodebuild test …`.
@@ -221,6 +223,20 @@ final class NagUITests: XCTestCase {
         app.buttons["Clear"].tap()
         XCTAssertTrue(waitForDisappearance(app.staticTexts["File taxes"]))
         XCTAssertTrue(app.staticTexts["Stretch"].exists)
+        pause()
+    }
+
+    func testNewlyCreatedWindowedNagShowsAnEmptyCheck() {
+        launch()
+        XCTAssertEqual(check("Hydrate").value as? String, "upcoming")
+        XCTAssertFalse(status("Hydrate").label.hasPrefix("Done today"), status("Hydrate").label)
+        pause()
+    }
+
+    func testWindowedNagCompletedTodayShowsTheNextWindowCheck() {
+        launch()
+        XCTAssertEqual(check("Stand up").value as? String, "doneToday")
+        XCTAssertTrue(status("Stand up").label.hasPrefix("Done today"), status("Stand up").label)
         pause()
     }
 

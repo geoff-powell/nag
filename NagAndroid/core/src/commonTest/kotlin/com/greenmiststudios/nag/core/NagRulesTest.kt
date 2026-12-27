@@ -5,6 +5,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Instant
 
 class NagRulesTest {
@@ -91,5 +92,27 @@ class NagRulesTest {
         val groups = NagState(listOf(farther, beyond, edge)).groups(now, utc)
         assertEquals(listOf("1"), groups.later.map { it.id })
         assertEquals(listOf("2", "3"), groups.future.map { it.id })
+    }
+
+    @Test
+    fun newlyCreatedRepeatingNagWithoutACompletionStaysOpen() {
+        val now = at("2026-01-05T21:00:00Z")
+        val nag = Nag("1", "Meds", Schedule(at("2026-01-06T08:00:00Z"), Repeat.Daily), due = at("2026-01-06T08:00:00Z"))
+        assertFalse(nag.wasCompleted(now, utc))
+        assertFalse(nag.showsFinishedCheck(now, utc))
+        assertFalse(nag.isDoneTodayAwaitingNextWindow(now, utc))
+    }
+
+    @Test
+    fun windowedNagCompletedTodayAwaitsTheNextWindow() {
+        val window = NagWindow(9 * 60 + 30, 17 * 60, (1..7).toSet(), 30)
+        val due = at("2026-01-05T09:30:00Z")
+        val nag = Nag("w", "Stand up", Schedule(due, Repeat.Custom, slots = listOf(Slot(window.startMinute, window.weekdays))),
+            due = due, window = window)
+        val done = nag.complete(at("2026-01-05T11:00:00Z"), utc)
+        val later = at("2026-01-05T12:00:00Z")
+        assertTrue(done.isDoneTodayAwaitingNextWindow(later, utc))
+        assertFalse(done.showsFinishedCheck(later, utc))
+        assertFalse(done.isDoneTodayAwaitingNextWindow(at("2026-01-06T09:30:00Z"), utc))
     }
 }

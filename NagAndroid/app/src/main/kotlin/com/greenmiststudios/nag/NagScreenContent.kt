@@ -8,6 +8,7 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
@@ -17,6 +18,7 @@ import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.contentDescription
@@ -25,7 +27,6 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.greenmiststudios.nag.core.Nag
 import com.greenmiststudios.nag.core.NagState
-import com.greenmiststudios.nag.core.Repeat
 import kotlinx.datetime.TimeZone
 
 // Each page is a section in the navigation bar or rail.
@@ -109,20 +110,35 @@ internal fun NagList(modifier: Modifier, state: NagState, selected: String?, now
                                 (state.listFor(nag)?.let { " · ☑️ ${it.done}/${it.total}" } ?: ""))
                         },
                         leadingContent = if (nag.archived) null else {
-                            {
-                                Checkbox(checked = nag.completed ||
-                                    (nag.schedule.repeat != Repeat.Once && !nag.canComplete(now, zone)),
-                                    modifier = Modifier.semantics {
-                                        contentDescription = if (nag.completed) "Reopen ${nag.title}"
-                                            else "Mark ${nag.title} done"
-                                    },
-                                    enabled = nag.completed || nag.canComplete(now, zone),
-                                    onCheckedChange = { onCompletionChange(nag) })
-                            }
+                            { NagCheck(nag, now, zone, onCompletionChange) }
                         },
                         colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent))
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun NagCheck(nag: Nag, now: Long, zone: TimeZone, onCompletionChange: (Nag) -> Unit) {
+    if (nag.isDoneTodayAwaitingNextWindow(now, zone)) {
+        Icon(
+            Icons.Filled.Refresh,
+            contentDescription = "Done today, next window later for ${nag.title}",
+            tint = Color(0xFFF9A825),
+            modifier = Modifier.padding(12.dp).semantics {
+                contentDescription = "Done today, next window later for ${nag.title}"
+            },
+        )
+    } else {
+        Checkbox(
+            checked = nag.showsFinishedCheck(now, zone),
+            modifier = Modifier.semantics {
+                contentDescription = if (nag.completed) "Reopen ${nag.title}"
+                    else "Mark ${nag.title} done"
+            },
+            enabled = nag.completed || nag.canComplete(now, zone),
+            onCheckedChange = { onCompletionChange(nag) },
+        )
     }
 }
