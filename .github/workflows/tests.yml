@@ -18,10 +18,43 @@ permissions:
   contents: read
 
 jobs:
+  # macOS runners are scarce, so skip the Mac job when a pull request or push only touches Android,
+  # Windows or docs (their own workflows run on Linux and Windows). The workflow itself still runs,
+  # so Deploy still follows a passing Tests run on main. Deploy and manual runs always test.
+  changes:
+    name: Check for Apple changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      apple: ${{ steps.diff.outputs.apple }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [[ "$EVENT" == pull_request ]]; then
+            # The checkout is the merge commit, so its first parent is the base branch.
+            files="$(git diff --name-only HEAD^1 HEAD)"
+          elif [[ "$EVENT" == push && -n "$BEFORE" && ! "$BEFORE" =~ ^0+$ ]] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            files="$(git diff --name-only "$BEFORE" HEAD)"
+          else
+            echo "apple=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          apple="$(grep -Evq '^(NagAndroid/|NagWindows/|docs/|\.github/workflows/(android|windows)\.yml$)|\.md$' <<< "$files" && echo true || echo false)"
+          echo "$files"
+          echo "apple=$apple" >> "$GITHUB_OUTPUT"
+
   test:
     name: Test and build
-    # Hosted macos-latest jobs often go unassigned for 15 minutes and get cancelled, so use the larger runner.
-    runs-on: xcode-27
+    needs: changes
+    if: needs.changes.outputs.apple == 'true'
+    runs-on: macos-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
