@@ -120,6 +120,7 @@ extension NagTask {
             proof: proof,
             source: source,
             link: link,
+            placeTrigger: placeTrigger,
             window: window,
             now: now
         )
@@ -227,7 +228,9 @@ extension NagTask {
 
     /// Counts toward an unlock. One-off nags must be done; repeating nags must have nothing left today.
     public func isSatisfied(at now: Date, calendar: Calendar) -> Bool {
-        isRepeating ? startAt >= calendar.endOfDay(for: now) : completedAt != nil
+        if isRepeating { return startAt >= calendar.endOfDay(for: now) }
+        // A repeating place nag waiting for its next visit has nothing left to do.
+        return completedAt != nil || (repeatsAtPlace && isAwaitingPlace)
     }
 
     /// This nag was marked done on `now`'s calendar day.
@@ -246,10 +249,13 @@ extension NagTask {
     }
 
     /// The leading check looks finished: a one-off that's done, or a repeating nag completed today
-    /// that isn't waiting for its next time window. Newly created nags with nothing due today stay open.
+    /// that isn't waiting for its next time window, or a repeating place nag done and waiting for the
+    /// next visit. Newly created nags with nothing due today stay open.
     public func showsFinishedCheck(at now: Date, calendar: Calendar) -> Bool {
-        isFinished || (wasCompleted(on: now, calendar: calendar) && isSatisfied(at: now, calendar: calendar)
-            && !isDoneTodayAwaitingNextWindow(at: now, calendar: calendar))
+        isFinished
+            || (repeatsAtPlace && isAwaitingPlace && lastCompletedAt != nil)
+            || (wasCompleted(on: now, calendar: calendar) && isSatisfied(at: now, calendar: calendar)
+                && !isDoneTodayAwaitingNextWindow(at: now, calendar: calendar))
     }
 
     /// How the nag list's leading control should look, ignoring a required key scan.
@@ -262,7 +268,9 @@ extension NagTask {
 
     /// Done is available: one-off nags until finished, repeating nags for today's or an overdue occurrence.
     public func canComplete(at now: Date, calendar: Calendar) -> Bool {
-        !isArchived && (isRepeating ? startAt < calendar.endOfDay(for: now) : completedAt == nil)
+        guard !isArchived else { return false }
+        if isRepeating { return startAt < calendar.endOfDay(for: now) }
+        return completedAt == nil && !(repeatsAtPlace && isAwaitingPlace)
     }
 
     public var snoozesLeft: Int? {
@@ -297,6 +305,9 @@ extension NagTask {
             let base = max(now, startAt)
             startAt = occurrence(after: base, calendar: calendar)
                 ?? base.addingTimeInterval(86_400)
+        } else if repeatsAtPlace {
+            // Waits for the next arrival (or departure) instead of finishing.
+            waitForPlace()
         } else {
             completedAt = now
         }
