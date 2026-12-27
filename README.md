@@ -7,6 +7,9 @@ A standalone native [Windows client](NagWindows/README.md) is available in `NagW
 recurring reminders, tray notifications and voluntary app locks. Its storage is independent of the
 Apple apps; iCloud sync is not available on Windows.
 
+The [Android client](NagAndroid/README.md) offers local nags, recurring reminders, notification
+actions, and a home screen widget.
+
 - **Nags** keep reminding you until something is actually done. They come more often the longer it
   waits, snoozes are limited, and the wording gets pushier. Nags can need a physical key scanned to
   finish (an NFC sticker on the pill bottle, say).
@@ -20,6 +23,14 @@ Apple apps; iCloud sync is not available on Windows.
   Dynamic Island. Enable Live Activity in Nag's Settings if it is off, and allow Live Activities in
   iPhone Settings. Open Nag to start or refresh them: activities cannot start while the app is closed,
   and they end after eight hours.
+
+## Android screenshots
+
+<p>
+  <img src="NagAndroid/screenshots/nag-list.png" alt="Android nag list showing Now, Coming up, and Done" width="240">
+  <img src="NagAndroid/screenshots/nag-detail.png" alt="Android nag details with Done, Snooze, and Start actions" width="240">
+  <img src="NagAndroid/screenshots/nag-editor.png" alt="Android nag editor with date, time, recurrence, and reminder settings" width="240">
+</p>
 
 ## Setup
 
@@ -59,6 +70,18 @@ xcodebuild test -scheme Nag -destination 'platform=iOS Simulator,name=iPhone 17 
 
 To review animations, `scripts/record-ui.sh` records each UI test as an MP4 (60 fps, for frame-by-frame
 review) and a GIF in `build/ui-recordings`. Pass test names to record only those.
+
+`NagMacUITests` drives the Mac menu bar app the same way, with its own seeded store (see
+`NagMac/MacUITesting.swift`): the menu bar extra, quick add, the main window, each section and the
+nag editor. After each step it leaves Nag idle for a few seconds and fails if Nag is using more than
+half a core or 500 MB, or if its main thread has stopped responding. That catches update loops like
+the one that once hung Nag at launch.
+
+```sh
+xcodebuild test -scheme NagMac -destination 'platform=macOS' -only-testing:NagMacUITests
+```
+
+The first run asks for Accessibility access for the test runner.
 
 ## Releasing
 
@@ -111,15 +134,20 @@ Set `NAG_GITHUB_USER=geoff-powell` if more than one GitHub account is signed in 
 
 Three workflows:
 
-- **Tests** (`.github/workflows/tests.yml`) runs the unit tests and builds both apps on every push to
+- **Tests** (`.github/workflows/tests.yml`) runs the unit tests and the Mac UI tests, and builds both apps, on every push to
   `main` and every pull request.
 - **Deploy** (`.github/workflows/deploy.yml`) uploads the iPhone app to TestFlight, notarizes the
-  Mac app, and publishes one GitHub release for the deploy. The release is tagged
-  `v<version>-<build>`, has the Mac zip attached, and has notes generated from the merged pull
-  requests. Both apps share the build number. Deploy runs automatically after every merge to
-  `main`, once Tests passes for that commit. You can also start it from **Actions → Deploy → Run
-  workflow** (pick iPhone, Mac or both), or push a tag like `v1.0` to deploy both under that tag.
-  Manual and tag deploys run the tests first.
+  Mac app, and builds the Android debug APK. It publishes one GitHub release tagged
+  `v<version>-<build>` with the available Mac zip and Android APK. All three apps use the same
+  version and build number. CI computes it as `4000000 + (100 * run number) + attempt`, so
+  new Deploy runs get higher numbers and reruns have their own number. Release notes link to
+  the Actions run. If you release an Apple build locally after a CI deploy, set
+  `NAG_BUILD_NUMBER` explicitly to a higher value before uploading.
+  Deploy runs on `main` once Tests passes for that commit, or when you
+  push a tag like `v1.0`. From **Actions > Deploy > Run workflow**, you can also choose all
+  platforms, both Apple apps, or a single platform. Android runs its own tests and lint before
+  packaging. Its debug APK is for sideloading and may require uninstalling an earlier build if
+  the signing key differs.
 - **Bump version** (`.github/workflows/bump-version.yml`) changes the app version
   (`MARKETING_VERSION` in `Config/Base.xcconfig`) on a `bump-version/<version>` branch and opens a
   pull request for it. Start it from **Actions → Bump version → Run workflow** and pick patch, minor
@@ -129,7 +157,7 @@ Three workflows:
   GitHub Actions to create and approve pull requests** turned on. To bump locally instead, run
   `scripts/bump-version.sh minor` (or `patch`, `major`, `1.4.2`) and commit the change.
 
-CI can't sign in to Xcode, so Deploy needs these repository secrets. Set them once with `gh`
+The Apple deploy jobs need these repository secrets for signing and distribution. Set them once with `gh`
 from this folder, signed in as the repo owner (`gh auth switch --user geoff-powell`).
 
 | Secret | What it is |
@@ -180,6 +208,103 @@ missing is skipped and the run fails with their names, but the other platform st
 its release. iPhone deploys also need the Family Controls distribution approval described above.
 Mac deploys don't.
 
+#### Google Play
+
+The Android job also uploads a signed app bundle to the Play Console **internal testing**
+track for package `com.greenmiststudios.nag`, using the same build number. It needs these secrets:
+
+| Secret | What it is |
+| --- | --- |
+| `PLAY_SERVICE_ACCOUNT_JSON` | JSON key for a Google Cloud service account with release access in Play Console |
+| `ANDROID_UPLOAD_KEYSTORE_BASE64` | The upload keystore (`.jks`), base64 encoded |
+| `ANDROID_UPLOAD_KEYSTORE_PASSWORD` | The keystore's password |
+| `ANDROID_UPLOAD_KEY_ALIAS` | The upload key's alias |
+| `ANDROID_UPLOAD_KEY_PASSWORD` | The upload key's password |
+
+**1. Upload key.** Create it once and keep a backup outside the repo:
+
+```sh
+keytool -genkeypair -v -keystore nag-upload.jks -alias upload -keyalg RSA -keysize 4096 -validity 10000
+base64 -i nag-upload.jks | gh secret set ANDROID_UPLOAD_KEYSTORE_BASE64
+gh secret set ANDROID_UPLOAD_KEYSTORE_PASSWORD
+gh secret set ANDROID_UPLOAD_KEY_ALIAS     # upload
+gh secret set ANDROID_UPLOAD_KEY_PASSWORD
+```
+
+**2. First upload by hand.** The Play API can't create an app, so in
+[Play Console](https://play.google.com/console) choose **Create app**, then set up **Internal
+testing** with a tester list. Build a signed bundle locally, upload it to that track, accept Play
+App Signing, and roll out the release. Until the app's first release is rolled out, Play rejects
+completed releases from the API. If Deploy needs to run before then, set the repository variable
+`PLAY_RELEASE_STATUS` to `draft` (`gh variable set PLAY_RELEASE_STATUS --body draft`) and delete
+it afterwards.
+
+```sh
+cd NagAndroid
+NAG_UPLOAD_KEYSTORE=../nag-upload.jks NAG_UPLOAD_KEYSTORE_PASSWORD=… NAG_UPLOAD_KEY_ALIAS=upload \
+  NAG_UPLOAD_KEY_PASSWORD=… NAG_BUILD_NUMBER=1 ./gradlew :app:bundleRelease
+# app/build/outputs/bundle/release/app-release.aab
+```
+
+**3. Service account.** In [Google Cloud](https://console.cloud.google.com/iam-admin/serviceaccounts),
+create a service account and a JSON key for it, and enable the Google Play Android Developer API. In
+Play Console, go to **Users and permissions → Invite new users**, add the service account's email,
+and grant **Release to testing tracks** for Nag. Then:
+
+```sh
+gh secret set PLAY_SERVICE_ACCOUNT_JSON < service-account.json
+```
+
+Without these secrets, Android still builds the debug APK for the GitHub release and the run reports
+which Play secrets are missing.
+
+#### Automatic updates (Mac and Windows)
+
+The Mac and Windows apps check for a newer version about every six hours and download it in the
+background. They don't install it unannounced: Nag says an update is ready, and you restart when it
+suits you. If you don't, it installs the next time Nag quits (Mac) or starts (Windows). Restarting is
+held back on the Mac while a strict lock is on, and Windows asks first during a lock.
+
+Each Deploy refreshes two files on a fixed GitHub release named `updates`, which the apps read, so they
+don't depend on which release is the latest:
+
+| File | Read by | Made by |
+| --- | --- | --- |
+| `appcast.xml` | Mac (Sparkle) | `scripts/make-appcast.sh`, in the Mac job |
+| `windows-update.json` | Windows | `NagWindows/write-update-manifest.ps1`, in the Windows job |
+
+- **Mac** uses [Sparkle](https://sparkle-project.org). The appcast carries an EdDSA signature for the
+  zip, and Sparkle rejects a download that doesn't verify against the public key (`SUPublicEDKey`) in
+  `Config/NagMac-Info.plist`. Notarization still applies. Debug builds never update.
+- **Windows** isn't code signed. The manifest carries the zip's SHA-256 and the app checks the
+  download against it, only accepts files hosted on this repository's releases, then swaps the files in
+  (the running `Nag.exe` is renamed to `Nag.exe.old` and removed next start). Local builds have no
+  build number and never update. The checksum catches corrupted or swapped downloads, but it comes
+  from the same release as the zip, so it isn't a substitute for code signing.
+- Only Deploy publishes feeds. A Mac release made by `scripts/release-mac.sh` on your machine isn't
+  offered to installed copies.
+
+The Mac job needs one more secret, the private half of the update signing key:
+
+| Secret | What it is |
+| --- | --- |
+| `SPARKLE_ED_PRIVATE_KEY` | The text of the Sparkle EdDSA private key |
+
+Without it the Mac build still ships and Deploy warns that installed copies won't be offered it.
+The matching public key is already in `Config/NagMac-Info.plist`. To set up or replace the key pair,
+download a [Sparkle release](https://github.com/sparkle-project/Sparkle/releases) and run:
+
+```sh
+./bin/generate_keys --account nag-updates            # creates the key in your keychain, prints the public key
+./bin/generate_keys --account nag-updates -x key.txt # exports the private key
+gh secret set SPARKLE_ED_PRIVATE_KEY < key.txt
+rm key.txt
+```
+
+Keep a backup of the private key somewhere safe. If you lose it, installed copies can't verify updates
+signed with a new key, so they would have to be reinstalled by hand. Replacing the public key in
+`Config/NagMac-Info.plist` takes a release that is still signed with the old key.
+
 ## How it works
 
 ```
@@ -195,6 +320,7 @@ NagMonitor/       DeviceActivity monitor: wakes Nag in the background
 NagShieldConfig/  The screen shown over a blocked app
 NagShieldAction/  The buttons on that screen
 NagMac/           Mac menu bar app
+CreateNag/        Create Nag intents for Siri and Shortcuts, built into both apps
 Config/           xcconfigs, Info.plists, entitlements
 ```
 
@@ -218,9 +344,12 @@ normally. Turn on *Open at login* so locks survive a restart.
 **Keys.** NFC tags are identified by their hardware ID, and codes by their contents. Only a SHA-256
 hash is stored. Nag can print a fresh QR code for you, or use any barcode you already own.
 
-**Sync.** Only nags sync, through iCloud key-value storage. Locks and keys are specific to each device
-(app selections and NFC tags don't carry across). Edits merge last-writer-wins, except that a
-completion is never lost to an older edit from the other device.
+**Sync.** Nags, quiet hours and the completion history behind the weekly review sync through iCloud
+key-value storage. Locks and keys are specific to each device (app selections and NFC tags don't carry
+across). Edits merge last-writer-wins, except that a completion is never lost to an older edit from the
+other device. Each device publishes its completion history under its own key and merges in the others':
+the last 10 weeks completion by completion, older weeks as weekly totals, with undos winning
+(`CompletionHistory.merge`).
 
 **Mac takes over at the desk.** While the Mac is in use (unlocked, awake, input in the last 5 minutes),
 it writes a heartbeat to iCloud saying it's active for the next 15 minutes, refreshed every 5. The
@@ -245,8 +374,17 @@ Other apps can hand Nag a nag in two ways. Both record a **source** (shown on th
 the source's **ID** for the item. Sending the same source and ID again updates that nag instead of
 adding a duplicate, and a finished one-off nag that's been moved (a rescheduled event, say) nags again.
 
-**Shortcuts and Siri.** The *Create Nag* action takes a title, notes, start, repeat, interval, source,
-source ID and link, and adds the nag straight away. That's the bridge to most other apps:
+**Siri.** Say "Nag me with Nag", or name a preset: "Add a medication nag in Nag" (also chore,
+appointment or someday). Siri asks what to nag you about, then "When should I start nagging?". Answer
+with a time ("8 PM", "tomorrow at 9", "in 20 minutes") or say "now". On iOS 27 and macOS 27, Nag also
+adopts the system's Create Reminder schema, so Apple Intelligence Siri can fill in the title, start and
+repeat from one sentence, such as "Nag me to take my meds at 8 every day". Places ("when I get home")
+aren't supported yet.
+
+**Shortcuts.** The *Create Nag* action, on iPhone and Mac, takes a title, notes, start, repeat (including
+every N days and a day of the month), interval, preset, source, source ID and link, and adds the nag
+straight away. It only asks about the start when Siri had to ask for the title, so automations run
+without questions. That's the bridge to most other apps:
 
 - Calendar: a Shortcuts automation that runs *Find Calendar Events*, then *Create Nag* for each, with
   something stable about the event (its title, say) as the source ID.
@@ -278,7 +416,9 @@ nag://add?title=Reply+to+Sam&at=2026-10-30T09:00&repeat=weekdays&source=Muse&id=
 | `source`, `id` | Who sent it, and their ID for the item. |
 | `link` | A URL that opens the original item, shown on the nag. |
 
-The parsing and update rules live in NagCore (`NagRequest`, `NagLink`) and are unit tested.
+The parsing and update rules live in NagCore (`NagRequest`, `NagLink`, and `SpokenStart` and
+`NagRecurrence` for Siri) and are unit tested. The intents themselves are in `CreateNag/`, which both
+apps build.
 
 ## AI assistants (MCP)
 

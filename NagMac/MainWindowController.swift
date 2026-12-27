@@ -7,11 +7,13 @@ import SwiftUI
 final class MainWindowController: NSObject, NSWindowDelegate {
     private let model: MacModel
     private let mcp: MCPController
+    private let updater: AppUpdater
     private var window: NSWindow?
 
-    init(model: MacModel, mcp: MCPController) {
+    init(model: MacModel, mcp: MCPController, updater: AppUpdater) {
         self.model = model
         self.mcp = mcp
+        self.updater = updater
     }
 
     func show() {
@@ -23,7 +25,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     }
 
     private func makeWindow() -> NSWindow {
-        let window = NSWindow(contentViewController: NSHostingController(rootView: MainView().environment(model).environment(mcp)))
+        let window = NSWindow(contentViewController: NSHostingController(rootView: MainView().environment(model).environment(mcp).environment(updater)))
         window.title = "Nag"
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         window.setContentSize(NSSize(width: 860, height: 600))

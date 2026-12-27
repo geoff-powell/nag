@@ -23,8 +23,23 @@ marketing_version() {
     xcconfig_value MARKETING_VERSION
 }
 
-# Minutes since 2020 in UTC: always increases, fits App Store limits, same for app and extensions.
-# NAG_BUILD_NUMBER overrides it, so CI can give the iPhone and Mac builds of one deploy the same number.
+# Leave room above the old date-based CI numbers and reserve 99 attempts per run.
+deploy_build_number() {
+    local run="$1" attempt="$2"
+    if [[ ! "$run" =~ ^[1-9][0-9]{0,7}$ || ! "$attempt" =~ ^[1-9][0-9]?$ ]]; then
+        echo "Invalid Actions run number or attempt: $run / $attempt" >&2
+        return 1
+    fi
+    local build=$((4000000 + 100 * run + attempt))
+    if (( build > 2100000000 )); then
+        echo "Deploy build number exceeds the Android versionCode limit: $build" >&2
+        return 1
+    fi
+    echo "$build"
+}
+
+# Local fallback is minutes since 2020 UTC. Use NAG_BUILD_NUMBER for uploads after a CI deploy.
+# CI passes its build number to both Apple build scripts through NAG_BUILD_NUMBER.
 next_build_number() {
     if [[ -n "${NAG_BUILD_NUMBER:-}" ]]; then
         echo "$NAG_BUILD_NUMBER"

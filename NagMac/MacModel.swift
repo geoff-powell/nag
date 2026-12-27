@@ -22,7 +22,9 @@ struct IncomingDraft: Identifiable {
 final class MacModel {
     enum Section: Hashable {
         case nags
+        case lists
         case locks
+        case review
         case settings
     }
 
@@ -30,10 +32,18 @@ final class MacModel {
     private(set) var state: NagState
     private(set) var notificationStatus: UNAuthorizationStatus = .notDetermined
     private(set) var launchAtLogin = SMAppService.mainApp.status == .enabled
+    /// When the last tick ran. Views that only need to refresh at tick rate, like the menu bar label, read it.
+    private(set) var lastTick = Date.now
     var section: Section = .nags
+    /// The list open in the Lists section, if any.
+    var listPath: [UUID] = []
+    /// The tag the Lists section and the menu bar are filtered by. `nil` shows every list.
+    var listTagFilter: UUID?
     var unlockRequest: PresentedID?
     /// A nag from a link, shown in the editor.
     var incoming: IncomingDraft?
+    /// Changes when completion history from another device arrives, so an open weekly review reloads.
+    private(set) var historyRevision = 0
 
     var calendar: Calendar { .current }
 
@@ -44,6 +54,7 @@ final class MacModel {
     @ObservationIgnored private var changeObservation: SharedStore.ChangeObservation?
     @ObservationIgnored private var cloudSync: CloudTaskSync?
     @ObservationIgnored private var quietHoursSync: QuietHoursSync?
+    @ObservationIgnored private var historySync: CloudHistorySync?
     @ObservationIgnored private var heartbeatSync: DeviceHeartbeatSync?
     @ObservationIgnored private let presence = MacPresence()
     @ObservationIgnored private var tickTask: Task<Void, Never>?
@@ -55,8 +66,12 @@ final class MacModel {
 
     static let tickInterval: Duration = .seconds(15)
 
-    init(store: SharedStore) {
+    /// Stays off iCloud and notifications, for UI tests. See `MacUITesting`.
+    let isolated: Bool
+
+    init(store: SharedStore, isolated: Bool = false) {
         self.store = store
+        self.isolated = isolated
         self.state = store.load()
     }
 
@@ -64,6 +79,8 @@ final class MacModel {
         changeObservation = store.observeChanges { [weak self] in
             Task { @MainActor in self?.storeChanged() }
         }
+        startTicking()
+        guard !isolated else { return }
         let cloud = CloudTaskSync(store: store) { [weak self] in
             Task { @MainActor in
                 self?.reload()
@@ -80,6 +97,11 @@ final class MacModel {
         }
         quietHoursSync = quietHours
         quietHours.start()
+        let history = CloudHistorySync(store: store) { [weak self] in
+            Task { @MainActor in self?.historyRevision += 1 }
+        }
+        historySync = history
+        history.start()
         // The Mac only publishes. Its own nagging never depends on the iPhone's heartbeat.
         let heartbeat = DeviceHeartbeatSync(platform: .mac, store: store) {}
         heartbeatSync = heartbeat
@@ -87,14 +109,16 @@ final class MacModel {
         presence.onChange = { [weak self] in self?.publishPresence() }
         presence.start()
         startPlaceMonitor()
+        Task { await refreshPermissions() }
+    }
 
+    private func startTicking() {
         tickTask = Task { [weak self] in
             while !Task.isCancelled {
                 self?.tick()
                 try? await Task.sleep(for: Self.tickInterval)
             }
         }
-        Task { await refreshPermissions() }
     }
 
     /// The Mac only watches places while Nag is running, which it usually is, in the menu bar.
@@ -135,10 +159,11 @@ final class MacModel {
             return state
         }
         let changed = updated != state
-        state = updated
+        if changed { state = updated }
+        lastTick = now
         onChange?()
 
-        for profile in autoUnlocked {
+        for profile in autoUnlocked where !isolated {
             Task {
                 await NotificationSync.alert(title: "\(profile.name) unlocked", body: Self.unlockedMessage(for: profile), profileID: profile.id)
             }
@@ -171,10 +196,14 @@ final class MacModel {
 
     /// The store changed. Nag's own changes are already in `state`; anything else came from outside, such
     /// as the `--mcp` server or the HTTP MCP server, so it gets the same follow-up as a change made here.
+    /// Any write can log a completion, wherever it came from, so the history is published first.
     private func storeChanged() {
+        historySync?.reconcile()
         let latest = store.load()
         guard latest != state else { return }
         let nagsChanged = latest.tasks != state.tasks
+            || latest.lists != state.lists
+            || latest.tags != state.tags
             || latest.settings.focusFilter != state.settings.focusFilter
         state = latest
         onChange?()
@@ -202,6 +231,7 @@ final class MacModel {
     func syncNotifications() {
         lastNotificationSync = .now
         placeMonitor?.refresh(state: state)
+        guard !isolated else { return }
         let previous = notificationTask
         let store = store
         let calendar = calendar
@@ -215,9 +245,10 @@ final class MacModel {
                 quietHours: state.settings.quietHours,
                 focusFilter: state.settings.focusFilter,
                 tone: state.settings.nagTone,
+                lists: state.lists,
                 now: now
             )
-            await NotificationSync.apply(plan, tasks: state.tasks, now: now)
+            await NotificationSync.apply(plan, tasks: state.activeTasks, now: now)
         }
     }
 
@@ -248,7 +279,7 @@ final class MacModel {
     // MARK: - Nags
 
     func dueCount(at now: Date) -> Int {
-        state.tasks.filter { $0.isOutstanding(at: now) }.count
+        state.dueCount(at: now, calendar: calendar)
     }
 
     /// Keys live on the iPhone, so nags that need a scan can only be finished there.
@@ -256,8 +287,13 @@ final class MacModel {
         task.proof.keyID != nil
     }
 
+    /// Saves the nag and its list link. Another nag on the same list is unlinked.
     func saveTask(_ task: NagTask) {
-        update { $0.save(task, now: .now) }
+        update { state in
+            let saved = state.save(task, now: .now)
+            let listID = saved.listID.flatMap { state.list($0)?.id }
+            state.link(taskID: saved.id, toList: listID, at: .now)
+        }
     }
 
     /// Adds a nag from Shortcuts or Siri, or updates the one made earlier from the same source item.
@@ -380,6 +416,23 @@ final class MacModel {
         await waitForNotificationSync()
     }
 
+    /// Ticks off the next task on the nag's list, from the notification's action.
+    func tickNextFromNotification(_ taskID: UUID) async {
+        // Fails quietly when the list is gone or already done; the re-plan below tidies up.
+        _ = try? NagActions.tickNextItem(taskID: taskID, store: store)
+        reload()
+        cloudSync?.reconcile()
+        tick()
+        syncNotifications()
+        await waitForNotificationSync()
+    }
+
+    /// What got done, on this Mac and others through iCloud, for the weekly review. Read on demand: it
+    /// isn't part of `state`.
+    func loadHistory() -> CompletionHistory {
+        store.loadHistory()
+    }
+
     func clearFinished() {
         let finished = state.tasks.filter { !$0.isArchived && $0.isClearable && canDeleteTask($0.id) }.map(\.id)
         guard !finished.isEmpty else { return }
@@ -392,6 +445,102 @@ final class MacModel {
         update { state in
             guard let index = state.tasks.firstIndex(where: { $0.id == id }) else { return }
             change(&state.tasks[index])
+        }
+    }
+
+    // MARK: - Lists
+
+    /// Lists matching the tag filter, by title.
+    var filteredLists: [TaskList] {
+        let tag = listTagFilter.flatMap { id in state.tags.contains { $0.id == id } ? id : nil }
+        return state.lists(taggedWith: tag)
+            .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+    }
+
+    func openList(_ id: UUID) {
+        guard state.list(id) != nil else { return show(.lists) }
+        listPath = [id]
+        show(.lists)
+    }
+
+    /// Creates or updates a list's own settings, and its reminder. Items are left alone, so ticks made
+    /// elsewhere while the editor was open aren't lost. `reminder == nil` unlinks the list's nag.
+    func saveList(
+        id: UUID,
+        title: String,
+        tagIDs: [UUID],
+        stopNagWhenDone: Bool,
+        newTags: [ListTag],
+        reminder: NagTask?
+    ) {
+        let now = Date.now
+        let calendar = calendar
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        update { state in
+            for tag in newTags { state.upsertTag(tag) }
+            var list = state.list(id) ?? TaskList(id: id, title: title, now: now)
+            if list.title != title || list.stopNagWhenDone != stopNagWhenDone {
+                list.title = title
+                list.stopNagWhenDone = stopNagWhenDone
+                list.updatedAt = now
+            }
+            list.setTags(tagIDs.filter { tagID in state.tags.contains { $0.id == tagID } }, now: now)
+            state.upsertList(list)
+            if var nag = reminder {
+                nag.moveStartOffWeekendIfWeekdays(calendar: calendar)
+                let previous = state.task(nag.id)
+                nag.alignStartToSchedule(previous: previous, now: now, calendar: calendar)
+                nag.adoptLiveState(from: previous)
+                let saved = state.save(nag, now: now)
+                state.link(taskID: saved.id, toList: id, at: now)
+            } else {
+                state.unlinkList(id, at: now)
+            }
+        }
+    }
+
+    func deleteList(_ id: UUID) {
+        listPath.removeAll { $0 == id }
+        update { $0.deleteList(id, at: .now) }
+    }
+
+    func addItem(_ title: String, toList id: UUID) {
+        mutateList(id) { _ = $0.addItem(title, now: .now) }
+    }
+
+    func setItem(_ itemID: UUID, inList listID: UUID, done: Bool) {
+        update { $0.setItem(itemID, inList: listID, done: done, at: .now) }
+    }
+
+    func renameItem(_ itemID: UUID, inList listID: UUID, to title: String) {
+        mutateList(listID) { $0.renameItem(itemID, to: title, now: .now) }
+    }
+
+    func deleteItem(_ itemID: UUID, inList listID: UUID) {
+        mutateList(listID) { $0.deleteItem(itemID, now: .now) }
+    }
+
+    func moveOpenItems(inList listID: UUID, from source: IndexSet, to destination: Int) {
+        mutateList(listID) { $0.moveOpenItems(fromOffsets: source, toOffset: destination, now: .now) }
+    }
+
+    func saveTag(_ tag: ListTag) {
+        var tag = tag
+        tag.name = tag.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !tag.name.isEmpty, state.tags.first(where: { $0.id == tag.id }) != tag else { return }
+        tag.updatedAt = .now
+        update { $0.upsertTag(tag) }
+    }
+
+    func deleteTag(_ id: UUID) {
+        if listTagFilter == id { listTagFilter = nil }
+        update { $0.deleteTag(id, at: .now) }
+    }
+
+    private func mutateList(_ id: UUID, _ change: (inout TaskList) -> Void) {
+        update { state in
+            guard let index = state.lists.firstIndex(where: { $0.id == id }) else { return }
+            change(&state.lists[index])
         }
     }
 

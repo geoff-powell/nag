@@ -11,6 +11,8 @@ public enum NagActions {
         case cannotComplete
         case cannotSnooze
         case cannotStart
+        case noSuchList
+        case nothingOpen
     }
 
     @discardableResult
@@ -69,6 +71,22 @@ public enum NagActions {
         return try result.get()
     }
 
+    /// Ticks off the next open task in the nag's list, as the notification's action does.
+    @discardableResult
+    public static func tickNextItem(
+        taskID: UUID,
+        store: SharedStore = .shared,
+        now: Date = .now
+    ) throws(Failure) -> TaskItem {
+        let result: Result<TaskItem, Failure> = store.update { state in
+            guard let task = state.task(taskID) else { return .failure(.noSuchNag) }
+            guard let listID = task.listID, state.list(listID) != nil else { return .failure(.noSuchList) }
+            guard let item = state.tickNextItem(inList: listID, at: now) else { return .failure(.nothingOpen) }
+            return .success(item)
+        }
+        return try result.get()
+    }
+
     @discardableResult
     public static func lockNow(
         profileID: UUID,
@@ -106,6 +124,8 @@ extension NagActions.Failure: LocalizedError {
         case .cannotComplete: "This nag can't be completed right now."
         case .cannotSnooze: "This nag can't be snoozed right now."
         case .cannotStart: "This nag can't be started right now."
+        case .noSuchList: "That list no longer exists."
+        case .nothingOpen: "Everything on that list is done."
         }
     }
 }

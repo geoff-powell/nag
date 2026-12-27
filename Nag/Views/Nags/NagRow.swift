@@ -8,6 +8,7 @@ struct NagRow: View {
     let onComplete: () -> Void
 
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The check was just tapped: show it filled while the completion lands.
     @State private var checking = false
     @State private var checkBounces = 0
@@ -23,8 +24,7 @@ struct NagRow: View {
             }
             .buttonStyle(.plain)
             .disabled(checking || !task.canComplete(at: now, calendar: model.calendar))
-            .sensoryFeedback(.success, trigger: checkBounces)
-            .accessibilityLabel(needsScan ? "Scan to finish" : "Mark done")
+            .accessibilityLabel(needsScan ? "Scan to finish" : checkMark == .doneTodayNextWindow ? "Done for today" : "Mark done")
             .accessibilityIdentifier("complete.\(task.title)")
             .accessibilityValue(checkState)
 
@@ -49,7 +49,7 @@ struct NagRow: View {
                 .font(.caption)
                 .foregroundStyle(statusColor)
                 .accessibilityIdentifier("status.\(task.title)")
-                if task.isRepeating || needsScan || task.source != nil {
+                if task.isRepeating || needsScan || task.source != nil || list != nil {
                     tags
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -62,6 +62,7 @@ struct NagRow: View {
     }
 
     /// Fills the check in place first, then completes, so the row only moves once the tap has landed.
+    /// The celebration's haptic fires on the tap; its animation plays in the undo toast.
     private func tapCheck() {
         guard !needsScan else {
             onComplete()
@@ -69,6 +70,7 @@ struct NagRow: View {
         }
         withAnimation(Motion.quick) { checking = true }
         checkBounces += 1
+        model.celebrate(reduceMotion: reduceMotion)
         Task { @MainActor in
             try? await Task.sleep(for: Motion.checkBeat)
             onComplete()
@@ -76,37 +78,49 @@ struct NagRow: View {
         }
     }
 
-    private var isDone: Bool {
-        checking || isDoneForNow
-    }
-
-    /// A place nag that's never been done is waiting, not done.
-    private var isDoneForNow: Bool {
-        if task.isAwaitingPlace && task.lastCompletedAt == nil { return false }
-        return task.isFinished || task.isSatisfied(at: now, calendar: model.calendar)
+    private var checkMark: NagCheckMark {
+        if checking {
+            return task.activeWindow != nil ? .doneTodayNextWindow : .finished
+        }
+        return task.checkMark(at: now, calendar: model.calendar)
     }
 
     private var checkState: String {
-        if task.isArchived { return "archived" }
-        if isDoneForNow { return "done" }
-        if task.isSnoozed(at: now) { return "snoozed" }
-        return task.isOutstanding(at: now) ? "due" : "upcoming"
+        switch checkMark {
+        case .archived: "archived"
+        case .finished: "done"
+        case .doneTodayNextWindow: "doneToday"
+        case .open:
+            if task.isSnoozed(at: now) { "snoozed" }
+            else { task.isOutstanding(at: now) ? "due" : "upcoming" }
+        }
     }
 
     private var checkSymbol: String {
-        if task.isArchived { return "archivebox" }
-        if isDone { return "checkmark.circle.fill" }
-        return needsScan ? "wave.3.right.circle" : "circle"
+        switch checkMark {
+        case .archived: "archivebox"
+        case .finished: "checkmark.circle.fill"
+        case .doneTodayNextWindow: "arrow.clockwise.circle.fill"
+        case .open: needsScan ? "wave.3.right.circle" : "circle"
+        }
     }
 
     private var checkColor: Color {
-        if task.isArchived { return .secondary }
-        if isDone { return .green }
-        return task.isOutstanding(at: now) ? .orange : .secondary
+        switch checkMark {
+        case .archived: .secondary
+        case .finished: .green
+        case .doneTodayNextWindow: .yellow
+        case .open: task.isOutstanding(at: now) ? .orange : .secondary
+        }
     }
 
     private var statusText: String {
         if task.isArchived { return "Archived" }
+        if model.state.isSuppressed(task) { return "List done · quiet until something's open" }
+        if task.isOutstanding(at: now), !task.isInWindow(at: now, calendar: model.calendar),
+           let next = task.activeWindow?.nextStart(after: now, calendar: model.calendar) {
+            return "Outside its hours · back \(next.formatted(.relative(presentation: .named)))"
+        }
         if task.isFinished, let done = task.completedAt {
             return "Done \(done.formatted(.relative(presentation: .named)))"
         }
@@ -126,7 +140,7 @@ struct NagRow: View {
             let place = model.state.placeName(trigger.place)
             return task.lastCompletedAt == nil ? trigger.event.label(place) : "Done · again \(trigger.event.label(place).lowercased())"
         }
-        if !task.isFinished, task.isSatisfied(at: now, calendar: model.calendar) {
+        if !task.isFinished, task.wasCompleted(on: now, calendar: model.calendar) {
             return "Done today · next \(task.startAt.formatted(.relative(presentation: .named)))"
         }
         return "Starts \(task.startAt.formatted(.relative(presentation: .named)))"
@@ -141,7 +155,12 @@ struct NagRow: View {
         }
         if needsScan { parts.append(Text("\(Image(systemName: "wave.3.right")) Scan to finish")) }
         if let source = task.source { parts.append(Text("\(Image(systemName: "arrow.down.app")) \(source)")) }
+        if let list { parts.append(Text("\(Image(systemName: "checklist")) \(list.doneCount)/\(list.totalCount)")) }
         return parts.dropFirst().reduce(parts.first ?? Text("")) { Text("\($0)   \($1)") }
+    }
+
+    private var list: TaskList? {
+        model.state.linkedList(for: task)
     }
 
     private var statusSymbol: String {

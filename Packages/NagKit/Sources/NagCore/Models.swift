@@ -55,6 +55,26 @@ public struct NagTime: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
+/// A daily window a custom-schedule nag reminds in, every `intervalMinutes`, on the chosen days.
+public struct NagWindow: Codable, Hashable, Sendable {
+    /// Minutes after midnight.
+    public var startMinute: Int
+    /// Minutes after midnight. Earlier than `startMinute` means the window runs past midnight.
+    public var endMinute: Int
+    /// Calendar weekday numbers (1 = Sunday … 7 = Saturday) of the days a window starts on.
+    public var weekdays: Set<Int>
+    public var intervalMinutes: Int
+
+    public static let intervalRange = 5...240
+
+    public init(startMinute: Int = 9 * 60 + 30, endMinute: Int = 17 * 60, weekdays: Set<Int> = [2, 3, 4, 5, 6], intervalMinutes: Int = 30) {
+        self.startMinute = startMinute
+        self.endMinute = endMinute
+        self.weekdays = weekdays
+        self.intervalMinutes = intervalMinutes
+    }
+}
+
 /// How the nag interval tightens the longer a nag stays undone.
 public enum Escalation: String, Codable, CaseIterable, Sendable {
     case steady
@@ -173,6 +193,8 @@ public struct CompletionUndo: Codable, Hashable, Sendable {
     public var startedAt: Date?
     /// The completion this snapshot can undo.
     public var completedAtMoment: Date
+    /// The completion was proven by scanning the nag's key. Kept for the completion history.
+    public var keyScanned: Bool
 
     public init(
         startAt: Date,
@@ -181,7 +203,8 @@ public struct CompletionUndo: Codable, Hashable, Sendable {
         lastCompletedAt: Date?,
         completedAt: Date?,
         startedAt: Date?,
-        completedAtMoment: Date
+        completedAtMoment: Date,
+        keyScanned: Bool = false
     ) {
         self.startAt = startAt
         self.snoozedUntil = snoozedUntil
@@ -190,10 +213,11 @@ public struct CompletionUndo: Codable, Hashable, Sendable {
         self.completedAt = completedAt
         self.startedAt = startedAt
         self.completedAtMoment = completedAtMoment
+        self.keyScanned = keyScanned
     }
 
     private enum CodingKeys: String, CodingKey {
-        case startAt, snoozedUntil, snoozeCount, lastCompletedAt, completedAt, startedAt, completedAtMoment
+        case startAt, snoozedUntil, snoozeCount, lastCompletedAt, completedAt, startedAt, completedAtMoment, keyScanned
     }
 
     public init(from decoder: any Decoder) throws {
@@ -205,6 +229,7 @@ public struct CompletionUndo: Codable, Hashable, Sendable {
         completedAt = try c.decodeIfPresent(Date.self, forKey: .completedAt)
         startedAt = try c.decodeIfPresent(Date.self, forKey: .startedAt)
         completedAtMoment = try c.decode(Date.self, forKey: .completedAtMoment)
+        keyScanned = try c.decodeIfPresent(Bool.self, forKey: .keyScanned) ?? false
     }
 }
 
@@ -256,6 +281,13 @@ public struct NagTask: Codable, Hashable, Identifiable, Sendable {
     /// When `placeTrigger` was last set or removed. Merges keep the newest, so a copy re-saved by an
     /// older build (which drops the trigger) never wins. `nil` when it was never set.
     public var placeTriggerChangedAt: Date?
+    /// The task list this nag reminds you about.
+    public var listID: UUID?
+    /// When `listID` last changed, so a merge can tell a newer unlink from a stale link.
+    public var listLinkChangedAt: Date?
+    /// Reminds every few minutes inside a daily window instead of at set times. Only used with `.custom`,
+    /// whose `times` hold the window start so older builds still nag once a day.
+    public var window: NagWindow?
 
     public init(
         id: UUID = UUID(),
@@ -272,6 +304,8 @@ public struct NagTask: Codable, Hashable, Identifiable, Sendable {
         externalID: String? = nil,
         link: URL? = nil,
         placeTrigger: PlaceTrigger? = nil,
+        listID: UUID? = nil,
+        window: NagWindow? = nil,
         now: Date = .now
     ) {
         self.id = id
@@ -298,13 +332,15 @@ public struct NagTask: Codable, Hashable, Identifiable, Sendable {
         self.link = link
         self.placeTrigger = placeTrigger
         self.placeTriggerChangedAt = placeTrigger == nil ? nil : now
+        self.listID = listID
+        self.window = window
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, title, notes, createdAt, updatedAt, startAt, repeatRule, repeatKind, repeatEvery, monthDay, times, style, proof
         case completedAt, lastCompletedAt, snoozedUntil, startedAt, snoozeCount
         case completionUndo, undoneCompletionAt, archiveStatus
-        case source, externalID, link
+        case source, externalID, link, listID, listLinkChangedAt, window
         case placeTrigger, placeTriggerChangedAt
     }
 
@@ -341,6 +377,9 @@ public struct NagTask: Codable, Hashable, Identifiable, Sendable {
         // Lenient: a trigger from a newer build that this one can't read is treated as no trigger.
         placeTrigger = try? c.decodeIfPresent(PlaceTrigger.self, forKey: .placeTrigger)
         placeTriggerChangedAt = try? c.decodeIfPresent(Date.self, forKey: .placeTriggerChangedAt)
+        listID = try c.decodeIfPresent(UUID.self, forKey: .listID)
+        listLinkChangedAt = try c.decodeIfPresent(Date.self, forKey: .listLinkChangedAt)
+        window = (try? c.decodeIfPresent(NagWindow.self, forKey: .window)) ?? nil
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -372,6 +411,9 @@ public struct NagTask: Codable, Hashable, Identifiable, Sendable {
         try c.encodeIfPresent(link, forKey: .link)
         try c.encodeIfPresent(placeTrigger, forKey: .placeTrigger)
         try c.encodeIfPresent(placeTriggerChangedAt, forKey: .placeTriggerChangedAt)
+        try c.encodeIfPresent(listID, forKey: .listID)
+        try c.encodeIfPresent(listLinkChangedAt, forKey: .listLinkChangedAt)
+        try c.encodeIfPresent(window, forKey: .window)
     }
 }
 
@@ -451,7 +493,6 @@ public enum LockTrigger: String, Codable, Sendable {
     case nags
     /// Arriving at the lock's place. Switches off again on leaving.
     case place
-
     case focus
 
     public init(from decoder: any Decoder) throws {
@@ -604,6 +645,9 @@ public struct AppSettings: Codable, Hashable, Sendable {
     public var liveActivitiesEnabled: Bool
     /// Active Focus filter on this device.
     public var focusFilter: FocusFilter
+    /// Haptics when finishing a nag, snoozing or unlocking. Per device: some people find them too much on
+    /// one device but not another, so this never syncs.
+    public var haptics: Bool
 
     public init(
         quietHours: QuietHours = QuietHours(),
@@ -615,7 +659,8 @@ public struct AppSettings: Codable, Hashable, Sendable {
         screenTimeApproved: Bool = false,
         deviceHandoff: Bool = true,
         liveActivitiesEnabled: Bool = true,
-        focusFilter: FocusFilter = FocusFilter()
+        focusFilter: FocusFilter = FocusFilter(),
+        haptics: Bool = true
     ) {
         self.quietHours = quietHours
         self.quietHoursUpdatedAt = quietHoursUpdatedAt
@@ -627,10 +672,11 @@ public struct AppSettings: Codable, Hashable, Sendable {
         self.deviceHandoff = deviceHandoff
         self.liveActivitiesEnabled = liveActivitiesEnabled
         self.focusFilter = focusFilter
+        self.haptics = haptics
     }
 
     private enum CodingKeys: String, CodingKey {
-        case quietHours, quietHoursUpdatedAt, nagTone, emergencyUnlocksPerMonth, emergencyUnlocksUsed, hasOnboarded, screenTimeApproved
+        case quietHours, quietHoursUpdatedAt, nagTone, emergencyUnlocksPerMonth, emergencyUnlocksUsed, hasOnboarded, screenTimeApproved, haptics
         case deviceHandoff, liveActivitiesEnabled, focusFilter
     }
 
@@ -646,6 +692,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         deviceHandoff = try c.decodeIfPresent(Bool.self, forKey: .deviceHandoff) ?? true
         liveActivitiesEnabled = try c.decodeIfPresent(Bool.self, forKey: .liveActivitiesEnabled) ?? false
         focusFilter = try c.decodeIfPresent(FocusFilter.self, forKey: .focusFilter) ?? FocusFilter()
+        haptics = try c.decodeIfPresent(Bool.self, forKey: .haptics) ?? true
     }
 
     public mutating func setQuietHours(_ new: QuietHours, at now: Date) {
@@ -674,6 +721,11 @@ public struct NagState: Codable, Hashable, Sendable {
     public var placePresence: [String: PlacePresence]
     /// Places from other devices (keyed by their ID) that the user pointed at one of this device's places.
     public var placeLinks: [String: UUID]
+    public var lists: [TaskList]
+    public var tags: [ListTag]
+    /// IDs of deleted lists and tags and when they were deleted, so deletions sync between devices.
+    public var deletedLists: [String: Date]
+    public var deletedTags: [String: Date]
 
     public init(
         tasks: [NagTask] = [],
@@ -684,7 +736,11 @@ public struct NagState: Codable, Hashable, Sendable {
         devices: [DeviceHeartbeat] = [],
         places: [SavedPlace] = [],
         placePresence: [String: PlacePresence] = [:],
-        placeLinks: [String: UUID] = [:]
+        placeLinks: [String: UUID] = [:],
+        lists: [TaskList] = [],
+        tags: [ListTag] = [],
+        deletedLists: [String: Date] = [:],
+        deletedTags: [String: Date] = [:]
     ) {
         self.tasks = tasks
         self.profiles = profiles
@@ -695,10 +751,15 @@ public struct NagState: Codable, Hashable, Sendable {
         self.places = places
         self.placePresence = placePresence
         self.placeLinks = placeLinks
+        self.lists = lists
+        self.tags = tags
+        self.deletedLists = deletedLists
+        self.deletedTags = deletedTags
     }
 
     private enum CodingKeys: String, CodingKey {
         case tasks, profiles, keys, settings, deletedTasks, devices, places, placePresence, placeLinks
+        case lists, tags, deletedLists, deletedTags
     }
 
     public init(from decoder: any Decoder) throws {
@@ -712,9 +773,15 @@ public struct NagState: Codable, Hashable, Sendable {
         places = (try? c.decodeIfPresent([SavedPlace].self, forKey: .places)) ?? []
         placePresence = (try? c.decodeIfPresent([String: PlacePresence].self, forKey: .placePresence)) ?? [:]
         placeLinks = (try? c.decodeIfPresent([String: UUID].self, forKey: .placeLinks)) ?? [:]
+        lists = try c.decodeIfPresent([TaskList].self, forKey: .lists) ?? []
+        tags = try c.decodeIfPresent([ListTag].self, forKey: .tags) ?? []
+        deletedLists = try c.decodeIfPresent([String: Date].self, forKey: .deletedLists) ?? [:]
+        deletedTags = try c.decodeIfPresent([String: Date].self, forKey: .deletedTags) ?? [:]
     }
 
     public func task(_ id: UUID) -> NagTask? { tasks.first { $0.id == id } }
+    public func list(_ id: UUID) -> TaskList? { lists.first { $0.id == id } }
+    public func tag(_ id: UUID) -> ListTag? { tags.first { $0.id == id } }
     public func profile(_ id: UUID) -> LockProfile? { profiles.first { $0.id == id } }
     public func key(_ id: UUID) -> UnlockKey? { keys.first { $0.id == id } }
 

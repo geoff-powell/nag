@@ -23,6 +23,15 @@ Check("weekly preserves weekday after a long absence", () =>
 {
     var n = new Reminder { Due = friday, Repeat = Repeat.Weekly }; n.Complete(friday.AddDays(16)); Equal(friday.AddDays(21), n.Due);
 });
+Check("reminders due beyond 24 hours are future", () =>
+{
+    var now = new DateTimeOffset(friday);
+    Equal(false, new Reminder { Due = friday.AddHours(24) }.Future(now));
+    Equal(true, new Reminder { Due = friday.AddHours(24).AddMinutes(1) }.Future(now));
+    Equal(false, new Reminder { Due = friday }.Future(now));
+    Equal(false, new Reminder { Due = friday.AddDays(3), Archived = true }.Future(now));
+    Equal("Future", new Reminder { Due = friday.AddDays(3) }.Status(now)); Equal("Upcoming", new Reminder { Due = friday.AddHours(3) }.Status(now));
+});
 Check("snooze is outstanding, silent, and limited", () =>
 {
     var n = new Reminder { Due = friday, MaxSnoozes = 1 }; n.Snooze(friday);
@@ -97,6 +106,122 @@ Check("snooze is not cut short by a spring-forward change", () =>
     var n = new Reminder { Due = longAgo, SnoozeMinutes = 10 }; n.Snooze(beforeSpringForward);
     Equal(true, n.Snoozed(afterSpringForward)); Equal(false, n.Snoozed(beforeSpringForward.AddMinutes(10)));
 });
+// Task lists and time windows (#81).
+var monday = friday.AddDays(3).Date;
+DateTimeOffset At(DateTime day, int hour, int minute, int second = 0) => day.Date.AddHours(hour).AddMinutes(minute).AddSeconds(second);
+Reminder Windowed(Escalation escalation = Escalation.Steady) =>
+    new() { Title = "Stretch", Due = friday.Date.AddMinutes(570), Repeat = Repeat.Daily, Escalation = escalation, Window = new() };
+Check("window summary counts reminders a day with an inclusive end", () =>
+{
+    var w = new NagWindow();
+    Equal("Every weekday, 9:30 AM–5:00 PM, every 30 minutes. 16 reminders a day, last one at 5:00 PM.", w.Summary());
+    w.IntervalMinutes = 40; Equal(12, w.RemindersPerDay); Equal("4:50 PM", NagWindow.Time(w.LastMinute));
+    w = new() { StartMinute = 600, EndMinute = 605, IntervalMinutes = 10, Weekdays = [DayOfWeek.Saturday, DayOfWeek.Sunday] };
+    Equal("Every weekend, 10:00 AM–10:05 AM, every 10 minutes. 1 reminder a day.", w.Summary());
+    Equal("Every day", new NagWindow { Weekdays = [.. Enum.GetValues<DayOfWeek>()] }.Days());
+    Equal("Every Mon, Wed, Fri", new NagWindow { Weekdays = [DayOfWeek.Friday, DayOfWeek.Monday, DayOfWeek.Wednesday] }.Days());
+});
+Check("a window crossing midnight belongs to the weekday it starts on", () =>
+{
+    var w = new NagWindow { StartMinute = 22 * 60, EndMinute = 2 * 60, Weekdays = [DayOfWeek.Friday] };
+    Equal(friday.Date.AddHours(22), w.InstanceAt(friday.Date.AddDays(1).AddHours(1))?.Start);
+    Equal(true, w.InstanceAt(friday.Date.AddDays(1).AddHours(23)) is null);
+    Equal(true, w.InstanceAt(friday.Date.AddHours(1)) is null); // Thursday's instance isn't selected
+    Equal(friday.Date.AddDays(7).AddHours(22), w.NextStartAfter(friday.Date.AddHours(23)));
+});
+Check("windowed nags only notify inside the window, on the interval", () =>
+{
+    var n = Windowed(); var settings = new Settings();
+    Equal(false, n.ShouldNotify(At(friday, 9, 29), settings)); Equal(true, n.ShouldNotify(At(friday, 9, 30, 1), settings));
+    n.MarkNotified(At(friday, 9, 30, 1)); Equal<DateTimeOffset?>(At(friday, 9, 30), n.LastNotified);
+    Equal(false, n.ShouldNotify(At(friday, 9, 59, 59), settings)); Equal(true, n.ShouldNotify(At(friday, 10, 0, 1), settings));
+    n.LastNotified = At(friday, 16, 30);
+    Equal(true, n.ShouldNotify(At(friday, 17, 0, 2), settings)); Equal(false, n.ShouldNotify(At(friday, 17, 1), settings));
+    Equal(false, n.Outstanding(At(friday, 18, 0))); Equal(false, n.ShouldNotify(At(friday.AddDays(1), 10, 0), settings));
+    Equal(true, n.ShouldNotify(At(monday, 9, 30), settings));
+});
+Check("missed windows keep the nag outstanding with escalation reset to the instance start", () =>
+{
+    var n = Windowed(Escalation.Relentless); n.LastNotified = At(monday, 9, 29);
+    Equal(true, n.Outstanding(At(monday, 9, 30))); Equal(true, n.ShouldNotify(At(monday, 9, 30), new()));
+    Equal(30d, n.NotificationInterval(At(monday, 9, 45))); Equal(15d, n.NotificationInterval(At(monday, 10, 0)));
+    Equal(true, n.Message(At(monday, 9, 31)).Contains("smallest step"));
+});
+Check("quiet hours win inside a window", () =>
+{
+    var n = Windowed(); n.Window = new() { StartMinute = 7 * 60, EndMinute = 9 * 60, Weekdays = [.. Enum.GetValues<DayOfWeek>()] };
+    n.Due = friday.Date.AddHours(7); var settings = new Settings { QuietEnabled = true };
+    Equal(false, n.ShouldNotify(At(friday, 7, 30), settings)); Equal(true, n.ShouldNotify(At(friday, 8, 0), settings));
+});
+Check("done ends the window and resumes at the next one", () =>
+{
+    var n = Windowed(); n.Complete(At(friday, 11, 0));
+    Equal(monday.AddMinutes(570), n.Due); Equal(false, n.Finished); Equal(false, n.Outstanding(At(friday, 12, 0)));
+    Equal(false, n.CanComplete(At(friday, 12, 0))); Equal(true, n.Outstanding(At(monday, 9, 30)));
+    try { n.Complete(At(friday, 12, 0)); throw new Exception("Early completion accepted"); } catch (InvalidOperationException) { }
+});
+Check("invalid windows are rejected", () =>
+{
+    foreach (var w in new NagWindow[] { new() { EndMinute = 570 }, new() { IntervalMinutes = 4 }, new() { IntervalMinutes = 241 }, new() { Weekdays = [] }, new() { StartMinute = 1440 } })
+    {
+        try { (Windowed() with { Window = w }).Validate(); throw new Exception("Accepted " + w); } catch (InvalidDataException) { }
+    }
+});
+TaskList Packing(params string[] titles)
+{
+    var list = new TaskList { Title = "Packing" };
+    foreach (string title in titles) list.AddItem(title, friday);
+    return list;
+}
+Check("list progress, completion and ordering", () =>
+{
+    var list = Packing("A", "B", "C", "D");
+    Equal(false, new TaskList().IsComplete); Equal(null, list.AddItem("  ", friday)); Equal(4, list.Total);
+    list.SetDone(list.Items[1].Id, true, At(friday, 10, 0)); list.SetDone(list.Items[3].Id, true, At(friday, 11, 0));
+    Equal("2 / 4", list.ProgressLabel); Equal("A,C", string.Join(",", list.OpenItems.Select(i => i.Title)));
+    Equal("D,B", string.Join(",", list.DoneItems.Select(i => i.Title)));
+    list.MoveOpen(list.Items[2].Id, -1, At(friday, 12, 0));
+    Equal("C,B,A,D", string.Join(",", list.Items.Select(i => i.Title))); Equal(At(friday, 12, 0), list.UpdatedAt);
+    list.SetDone(list.Items[1].Id, false, friday); Equal("C,B,A", string.Join(",", list.OpenItems.Select(i => i.Title)));
+    foreach (var item in list.Items) list.SetDone(item.Id, true, friday);
+    Equal(true, list.IsComplete); list.DeleteItem(list.Items[0].Id, friday); Equal(3, list.Total);
+});
+Check("linking keeps one nag per list; deleting lists and tags unlinks", () =>
+{
+    var tag = new ListTag { Name = "work" }; var list = Packing("A"); list.SetTags([tag.Id, tag.Id], friday);
+    var a = new Reminder { Title = "A" }; var b = new Reminder { Title = "B" };
+    var state = new State { Reminders = [a, b], Lists = [list], Tags = [tag] };
+    Equal(1, list.TagIds.Count);
+    state.Link(a.Id, list.Id); state.Link(b.Id, list.Id);
+    Equal<Guid?>(null, a.ListId); Equal<Guid?>(list.Id, b.ListId); Equal(b, state.ReminderFor(list.Id)); state.Validate();
+    Equal(1, state.ListsTagged(tag.Id).Count()); state.DeleteTag(tag.Id, friday);
+    Equal(0, state.Tags.Count); Equal(0, list.TagIds.Count); Equal(0, state.ListsTagged(tag.Id).Count());
+    state.DeleteList(list.Id); Equal<Guid?>(null, b.ListId); Equal(2, state.Reminders.Count);
+    a.ListId = b.ListId = Guid.NewGuid();
+    try { state.Validate(); throw new Exception("Double link accepted"); } catch (InvalidDataException) { }
+});
+Check("ticking a task starts the linked nag for one quiet interval", () =>
+{
+    var list = Packing("A", "B", "C"); var n = new Reminder { Title = "Pack", Due = friday, ListId = list.Id, Escalation = Escalation.Relentless };
+    var state = new State { Reminders = [n], Lists = [list] };
+    state.TickNext(list.Id, friday.AddHours(2));
+    Equal(true, list.Items[0].Done); Equal<DateTimeOffset?>(friday.AddHours(2), n.StartedAt); Equal("Started", n.Status(friday.AddHours(2)));
+    Equal(false, n.ShouldNotify(friday.AddHours(2).AddMinutes(14), new())); Equal(true, n.ShouldNotify(friday.AddHours(2).AddMinutes(15), new()));
+    Equal("1 of 3 done. Next: B", state.NotificationBody(n, friday.AddMinutes(5)));
+    Equal(true, state.NotificationBody(n, friday.AddHours(2)).StartsWith("1 of 3 done. Next: B\n"));
+    n.Complete(friday.AddHours(3)); Equal<DateTimeOffset?>(null, n.StartedAt);
+});
+Check("a finished list stops its nag until something is open again", () =>
+{
+    var list = Packing("A"); var n = new Reminder { Title = "Pack", Due = friday, ListId = list.Id };
+    var state = new State { Reminders = [n], Lists = [list] }; var appLock = new AppLock { Enabled = true };
+    state.SetItemDone(list.Id, list.Items[0].Id, true, friday);
+    Equal("1 of 1 done.", state.NotificationBody(n, friday));
+    Equal(true, state.Suppressed(n)); Equal(0, state.ToNotify(friday.AddHours(1)).Count()); Equal(false, appLock.Active(friday, state.Nagging(friday)));
+    list.AddItem("B", friday); Equal(false, state.Suppressed(n)); Equal(1, state.ToNotify(friday.AddHours(1)).Count());
+    list.DeleteItem(list.Items[1].Id, friday); list.StopNagWhenDone = false; Equal(false, state.Suppressed(n));
+    Equal(true, appLock.Active(friday, state.Nagging(friday)));
+});
 string directory = Path.Combine(Path.GetTempPath(), "nag-tests-" + Guid.NewGuid());
 try
 {
@@ -163,6 +288,143 @@ try
         try { store.Load(); throw new Exception("Incomplete store accepted"); } catch (System.Text.Json.JsonException) { }
         Equal(backup, File.ReadAllText(store.FilePath + ".bak"));
     });
+    Check("stores from before lists and windows still load", () =>
+    {
+        File.WriteAllText(store.FilePath, """
+            {"Version":1,"Reminders":[{"Id":"5b0d7c3e-7f43-4c55-9a52-3c2f8f1f0a11","Title":"Old","Notes":"","Due":"2026-10-30T09:00:00","Repeat":"Daily",
+            "IntervalMinutes":15,"Escalation":"Gentle","SnoozeMinutes":10,"MaxSnoozes":3,"SnoozeCount":0,"SnoozedUntil":null,"LastNotified":null,"Finished":false}],
+            "Locks":[],"Settings":{"QuietEnabled":false,"QuietStartHour":22,"QuietEndHour":8}}
+            """);
+        var loaded = store.Load();
+        Equal(0, loaded.Lists.Count); Equal(0, loaded.Tags.Count); Equal<Guid?>(null, loaded.Reminders[0].ListId);
+        Equal(true, loaded.Reminders[0].Window is null); Equal(false, loaded.Suppressed(loaded.Reminders[0]));
+    });
+    Check("lists, tags and windows round-trip", () =>
+    {
+        var tag = new ListTag { Name = "work", ColorName = "teal" }; var list = Packing("A", "B"); list.TagIds = [tag.Id];
+        list.SetDone(list.Items[0].Id, true, friday);
+        var state = new State { Reminders = [Windowed() with { ListId = list.Id }], Lists = [list], Tags = [tag] }; store.Save(state);
+        var loaded = store.Load();
+        Equal(new NagWindow().Summary(), loaded.Reminders[0].Window!.Summary()); Equal("1 / 2", loaded.Lists[0].ProgressLabel);
+        Equal("teal", loaded.Tags[0].Color); Equal(list.Id, loaded.ListFor(loaded.Reminders[0])!.Id);
+        Equal("gray", new ListTag { ColorName = "orange" }.Color);
+        string json = File.ReadAllText(store.FilePath);
+        Equal(false, json.Contains("\"DoneCount\"") || json.Contains("\"Duration\"") || json.Contains("\"BaseInterval\""));
+        try { store.Change(loaded, s => s.Lists[0].Title = " "); throw new Exception("Blank list title accepted"); } catch (InvalidDataException) { }
+    });
 }
 finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+// Updates. A fake server stands in for GitHub; nothing here touches the network.
+string updateRoot = Path.Combine(Path.GetTempPath(), "nag-update-tests-" + Guid.NewGuid());
+try
+{
+    const string zipUrl = UpdateManifest.AllowedPrefix + "v1.1-4000200/Nag-win-x64-1.1-4000200.zip";
+    byte[] MakeZip(params (string Name, string Text)[] files)
+    {
+        using var buffer = new MemoryStream();
+        using (var archive = new System.IO.Compression.ZipArchive(buffer, System.IO.Compression.ZipArchiveMode.Create, true))
+            foreach (var (name, text) in files)
+            {
+                using var writer = new StreamWriter(archive.CreateEntry(name).Open()); writer.Write(text);
+            }
+        return buffer.ToArray();
+    }
+    string ManifestJson(byte[] zip, long build = 4000200, string url = zipUrl, string? sha = null) =>
+        $$"""{"version":"1.1","build":{{build}},"url":"{{url}}","sha256":"{{sha ?? Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(zip)).ToLowerInvariant()}}","size":{{zip.Length}}}""";
+    UpdateClient ClientFor(string manifest, byte[] zip, string name)
+    {
+        var handler = new FakeHandler(url => url.EndsWith(".json") ? System.Text.Encoding.UTF8.GetBytes(manifest) : zip);
+        return new(new HttpClient(handler), UpdateClient.DefaultManifestUrl, Path.Combine(updateRoot, name));
+    }
+
+    Check("app version reads the build from the informational version", () =>
+    {
+        Equal(new AppVersion("1.0.1", 4000100), AppVersion.Parse("1.0.1+4000100"));
+        Equal(false, AppVersion.Parse("1.0.0").IsRelease);
+        Equal(false, AppVersion.Parse("1.0.0+abcdef").IsRelease);
+        Equal(false, AppVersion.Parse(null).IsRelease);
+    });
+    Check("manifest accepts only GitHub release zips with a SHA-256", () =>
+    {
+        var zip = MakeZip(("Nag.exe", "new"));
+        Equal("1.1", UpdateManifest.Parse(ManifestJson(zip)).Version);
+        foreach (string bad in new[] { ManifestJson(zip, url: "https://example.com/Nag.zip"), ManifestJson(zip, url: "http://github.com/geoff-powell/nag/releases/download/x/Nag.zip"),
+            ManifestJson(zip, sha: "abc"), ManifestJson(zip, build: 0), "{}", "not json" })
+        {
+            try { UpdateManifest.Parse(bad); throw new Exception("Accepted: " + bad); } catch (InvalidDataException) { }
+        }
+    });
+    Check("check reports only a newer build", () =>
+    {
+        var zip = MakeZip(("Nag.exe", "new")); var client = ClientFor(ManifestJson(zip), zip, "check");
+        Equal(true, client.CheckAsync(4000100).GetAwaiter().GetResult() is { Build: 4000200 });
+        Equal(true, client.CheckAsync(4000200).GetAwaiter().GetResult() is null);
+        Equal(true, client.CheckAsync(4000300).GetAwaiter().GetResult() is null);
+    });
+    Check("download verifies the hash and stages the unpacked update", () =>
+    {
+        var zip = MakeZip(("Nag.exe", "new"), ("README.md", "readme")); var client = ClientFor(ManifestJson(zip), zip, "stage");
+        var manifest = client.CheckAsync(1).GetAwaiter().GetResult()!;
+        var staged = client.DownloadAsync(manifest).GetAwaiter().GetResult();
+        Equal("new", File.ReadAllText(Path.Combine(staged.Directory, "Nag.exe")));
+        Equal(4000200L, StagedUpdate.Find(client.StagingRoot, 4000100)!.Build);
+        Equal(true, StagedUpdate.Find(client.StagingRoot, 4000200) is null);
+        Equal(false, Directory.Exists(staged.Directory));
+    });
+    Check("a download that doesn't match its hash is rejected and leaves nothing staged", () =>
+    {
+        var zip = MakeZip(("Nag.exe", "new")); var tampered = MakeZip(("Nag.exe", "evil"));
+        var client = ClientFor(ManifestJson(zip), tampered, "tamper");
+        var manifest = client.CheckAsync(1).GetAwaiter().GetResult()!;
+        try { client.DownloadAsync(manifest).GetAwaiter().GetResult(); throw new Exception("Tampered zip accepted"); } catch (InvalidDataException) { }
+        Equal(true, StagedUpdate.Find(client.StagingRoot, 1) is null);
+        Equal(0, Directory.Exists(client.StagingRoot) ? Directory.GetFileSystemEntries(client.StagingRoot).Length : 0);
+    });
+    Check("an update without Nag.exe or with paths outside its folder is rejected", () =>
+    {
+        foreach (var zip in new[] { MakeZip(("README.md", "x")), MakeZip(("Nag.exe", "x"), ("../outside.txt", "x")) })
+        {
+            var client = ClientFor(ManifestJson(zip), zip, "bad-zip-" + Guid.NewGuid().ToString("N"));
+            try { client.DownloadAsync(client.CheckAsync(1).GetAwaiter().GetResult()!).GetAwaiter().GetResult(); throw new Exception("Bad zip accepted"); }
+            catch (InvalidDataException) { }
+        }
+        Equal(false, File.Exists(Path.Combine(updateRoot, "outside.txt")));
+    });
+    Check("install replaces files, keeps the old ones aside, and cleans up later", () =>
+    {
+        var zip = MakeZip(("Nag.exe", "new"), ("README.md", "readme")); var client = ClientFor(ManifestJson(zip), zip, "install");
+        var staged = client.DownloadAsync(client.CheckAsync(1).GetAwaiter().GetResult()!).GetAwaiter().GetResult();
+        string app = Path.Combine(updateRoot, "app"); Directory.CreateDirectory(app);
+        File.WriteAllText(Path.Combine(app, "Nag.exe"), "old"); File.WriteAllText(Path.Combine(app, "notes.txt"), "mine");
+        UpdateInstaller.Install(staged, app);
+        Equal("new", File.ReadAllText(Path.Combine(app, "Nag.exe"))); Equal("readme", File.ReadAllText(Path.Combine(app, "README.md")));
+        Equal("old", File.ReadAllText(Path.Combine(app, "Nag.exe.old"))); Equal("mine", File.ReadAllText(Path.Combine(app, "notes.txt")));
+        Equal(false, Directory.Exists(staged.Directory));
+        UpdateInstaller.CleanUp(app);
+        Equal(false, File.Exists(Path.Combine(app, "Nag.exe.old"))); Equal(true, File.Exists(Path.Combine(app, "Nag.exe")));
+    });
+    Check("a failed install restores the previous files", () =>
+    {
+        var zip = MakeZip(("Nag.exe", "new"), ("data/readme.txt", "x")); var client = ClientFor(ManifestJson(zip), zip, "rollback");
+        var staged = client.DownloadAsync(client.CheckAsync(1).GetAwaiter().GetResult()!).GetAwaiter().GetResult();
+        string app = Path.Combine(updateRoot, "app-rollback"); Directory.CreateDirectory(app);
+        File.WriteAllText(Path.Combine(app, "Nag.exe"), "old");
+        File.WriteAllText(Path.Combine(app, "data"), "a file where the update needs a folder");
+        try { UpdateInstaller.Install(staged, app); throw new Exception("Install should fail"); } catch (IOException) { }
+        Equal("old", File.ReadAllText(Path.Combine(app, "Nag.exe")));
+        Equal(false, File.Exists(Path.Combine(app, "Nag.exe.old")));
+    });
+    Check("settings from before updates existed load with automatic updates on", () =>
+    {
+        var json = System.Text.Json.JsonSerializer.Serialize(new State(), Store.Json).Replace("\"AutoUpdate\": true", "\"Unused\": 0", StringComparison.Ordinal);
+        Equal(true, System.Text.Json.JsonSerializer.Deserialize<State>(json, Store.Json)!.Settings.AutoUpdate);
+    });
+}
+finally { if (Directory.Exists(updateRoot)) Directory.Delete(updateRoot, true); }
 Console.WriteLine($"{passed} checks passed.");
+
+sealed class FakeHandler(Func<string, byte[]> respond) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+        Task.FromResult(new HttpResponseMessage { Content = new ByteArrayContent(respond(request.RequestUri!.AbsoluteUri)) });
+}

@@ -8,6 +8,8 @@ import XCTest
 /// - "Water the plants": one-off, starts in 2 hours.
 /// - "Stretch": daily, done earlier today.
 /// - "File taxes": one-off, finished.
+/// - "Stand up": time window, done earlier today, next window tomorrow.
+/// - "Hydrate": time window, never completed, next window tomorrow.
 ///
 /// Set `NAG_UI_PAUSE` (seconds) to hold after each step, for screen recordings. From the command line:
 /// `TEST_RUNNER_NAG_UI_PAUSE=1 xcodebuild test …`.
@@ -17,6 +19,38 @@ final class NagUITests: XCTestCase {
 
     override func setUp() async throws {
         continueAfterFailure = false
+    }
+
+    // MARK: - Lists
+
+    func testTickingOffAListTask() {
+        launch()
+        app.tabBars.buttons["Lists"].tap()
+        let list = app.buttons["list.Weekend chores"]
+        XCTAssertTrue(list.waitForExistence(timeout: 3))
+        XCTAssertTrue(list.label.contains("1 / 2"), list.label)
+        list.tap()
+        XCTAssertTrue(app.staticTexts["Open"].waitForExistence(timeout: 3))
+        app.buttons["item.Clean gutters"].tap()
+        XCTAssertTrue(wait(for: app.buttons["item.Clean gutters"], labelContaining: "Mark not done"))
+        pause()
+    }
+
+    func testCreatingAListWithAReminder() {
+        launch()
+        app.tabBars.buttons["Lists"].tap()
+        app.buttons["lists.new"].tap()
+        let name = app.textFields["listEditor.name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 3))
+        name.tap()
+        name.typeText("Trip packing")
+        app.switches["listEditor.remind"].switches.firstMatch.tap()
+        pause()
+        app.buttons["listEditor.save"].tap()
+
+        XCTAssertTrue(app.buttons["list.Trip packing"].waitForExistence(timeout: 3))
+        app.tabBars.buttons["Nags"].tap()
+        XCTAssertTrue(status("Trip packing").waitForExistence(timeout: 3))
     }
 
     // MARK: - Creating and editing
@@ -48,6 +82,32 @@ final class NagUITests: XCTestCase {
         launch()
         app.navigationBars["Nags"].buttons["New nag"].tap()
         XCTAssertFalse(app.buttons["Save"].isEnabled)
+    }
+
+    func testPresetCardSetsUpANagInOneTap() {
+        launch()
+        app.buttons["New nag"].firstMatch.tap()
+        let title = app.textFields["What needs doing?"]
+        XCTAssertTrue(title.waitForExistence(timeout: 3))
+        title.tap()
+        title.typeText("Dentist")
+
+        // A new nag starts with the Chore settings; advanced options stay tucked away.
+        let chore = app.buttons["preset.chore"]
+        let appointment = app.buttons["preset.appointment"]
+        XCTAssertTrue(chore.isSelected)
+        XCTAssertFalse(app.switches["Break through Focus"].exists)
+        pause()
+
+        appointment.tap()
+        XCTAssertTrue(appointment.isSelected)
+        XCTAssertFalse(chore.isSelected)
+        pause()
+
+        app.buttons["Save"].tap()
+        XCTAssertTrue(status("Dentist").waitForExistence(timeout: 3))
+        XCTAssertTrue(status("Dentist").label.hasPrefix("Due now"), status("Dentist").label)
+        pause()
     }
 
     func testCustomTimesNagShowsEachTime() {
@@ -163,6 +223,20 @@ final class NagUITests: XCTestCase {
         app.buttons["Clear"].tap()
         XCTAssertTrue(waitForDisappearance(app.staticTexts["File taxes"]))
         XCTAssertTrue(app.staticTexts["Stretch"].exists)
+        pause()
+    }
+
+    func testNewlyCreatedWindowedNagShowsAnEmptyCheck() {
+        launch()
+        XCTAssertEqual(check("Hydrate").value as? String, "upcoming")
+        XCTAssertFalse(status("Hydrate").label.hasPrefix("Done today"), status("Hydrate").label)
+        pause()
+    }
+
+    func testWindowedNagCompletedTodayShowsTheNextWindowCheck() {
+        launch()
+        XCTAssertEqual(check("Stand up").value as? String, "doneToday")
+        XCTAssertTrue(status("Stand up").label.hasPrefix("Done today"), status("Stand up").label)
         pause()
     }
 

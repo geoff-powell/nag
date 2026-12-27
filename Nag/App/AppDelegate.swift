@@ -71,11 +71,17 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             if let taskID { await model.undoFromNotification(taskID) }
         case NagID.Action.scan:
             if let taskID { router.showProof(for: taskID) }
-        case UNNotificationDefaultActionIdentifier:
+        case NagID.Action.tickNext:
+            if let taskID { await model.tickNextFromNotification(taskID) }
+        case NagID.Action.openList, UNNotificationDefaultActionIdentifier:
             if let profileID {
                 router.showUnlock(profileID)
             } else if let taskID {
-                router.showTask(taskID)
+                if let listID = model.state.task(taskID)?.listID, model.state.list(listID) != nil {
+                    router.showList(listID)
+                } else {
+                    router.showTask(taskID)
+                }
             }
         default:
             break

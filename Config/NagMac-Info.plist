@@ -17,5 +17,17 @@
 	<string>Nag checks when this Mac arrives at or leaves the places you save, to start nags and locks there. It only works while Nag is running.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Nag checks when this Mac arrives at or leaves the places you save, to start nags and locks there. It only works while Nag is running.</string>
+	<key>SUFeedURL</key>
+	<string>https://github.com/geoff-powell/nag/releases/download/updates/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>ACVRqZE/O/Nnya/90/XJLqQ0sohKlYlvmpcyD87XDpQ=</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUScheduledCheckInterval</key>
+	<integer>21600</integer>
+	<key>SUAutomaticallyUpdate</key>
+	<true/>
+	<key>SUAllowsAutomaticUpdates</key>
+	<true/>
 </dict>
 </plist>
