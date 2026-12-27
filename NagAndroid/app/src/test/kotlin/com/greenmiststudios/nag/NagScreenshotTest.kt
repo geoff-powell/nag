@@ -102,6 +102,19 @@ class NagScreenshotTest {
         NagEditor(windowed, {}, clock = { now }, zone = ZoneOffset.UTC, list = chores) {}
     }
 
+    @Test fun phoneListCheckStates() = snapshot {
+        val tomorrow = now + 21 * 60 * 60_000
+        val window = NagWindow(570, 1020, (1..7).toSet(), 30)
+        Nags(state = NagState(listOf(
+            Nag("hydrate", "Hydrate", Schedule(tomorrow, Repeat.Custom, slots = listOf(Slot(570, (1..7).toSet()))),
+                due = tomorrow, window = window),
+            Nag("stand", "Stand up", Schedule(tomorrow, Repeat.Custom, slots = listOf(Slot(570, (1..7).toSet()))),
+                due = tomorrow, lastCompleted = now - 30 * 60_000, window = window),
+            Nag("stretch", "Stretch", Schedule(tomorrow, Repeat.Daily), due = tomorrow,
+                lastCompleted = now - 30 * 60_000),
+        )))
+    }
+
     @Test fun tabletLocksDark() = snapshot(tablet, dark = true) {
         Shell(NagPage.Locks) {
             AppLocksContent(managed = true, apps = listOf(

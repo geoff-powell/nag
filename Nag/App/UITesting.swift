@@ -55,7 +55,18 @@ enum UITesting {
         var taxes = NagTask(title: "File taxes", startAt: now.addingTimeInterval(-3 * 3600), now: now.addingTimeInterval(-86_400))
         taxes.complete(at: now.addingTimeInterval(-2 * 3600), calendar: calendar)
 
-        state.tasks = [meds, plants, stretch, taxes]
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now
+        let nextWindow = calendar.date(bySettingHour: 9, minute: 30, second: 0, of: tomorrow) ?? tomorrow
+        let window = NagWindow(startMinute: 9 * 60 + 30, endMinute: 17 * 60, weekdays: Set(1...7), intervalMinutes: 30)
+
+        var standUp = NagTask(title: "Stand up", startAt: nextWindow, now: now.addingTimeInterval(-86_400))
+        standUp.setWindow(window)
+        standUp.lastCompletedAt = now.addingTimeInterval(-3600)
+
+        var hydrate = NagTask(title: "Hydrate", startAt: nextWindow, now: now)
+        hydrate.setWindow(window)
+
+        state.tasks = [meds, plants, stretch, taxes, standUp, hydrate]
 
         let home = ListTag(name: "home", color: .teal, now: now)
         var chores = TaskList(title: "Weekend chores", tagIDs: [home.id], now: now.addingTimeInterval(-86_400))

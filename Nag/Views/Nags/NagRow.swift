@@ -24,7 +24,7 @@ struct NagRow: View {
             }
             .buttonStyle(.plain)
             .disabled(checking || !task.canComplete(at: now, calendar: model.calendar))
-            .accessibilityLabel(needsScan ? "Scan to finish" : "Mark done")
+            .accessibilityLabel(needsScan ? "Scan to finish" : checkMark == .doneTodayNextWindow ? "Done for today" : "Mark done")
             .accessibilityIdentifier("complete.\(task.title)")
             .accessibilityValue(checkState)
 
@@ -78,27 +78,40 @@ struct NagRow: View {
         }
     }
 
-    private var isDone: Bool {
-        checking || task.isFinished || task.isSatisfied(at: now, calendar: model.calendar)
+    private var checkMark: NagCheckMark {
+        if checking {
+            return task.activeWindow != nil ? .doneTodayNextWindow : .finished
+        }
+        return task.checkMark(at: now, calendar: model.calendar)
     }
 
     private var checkState: String {
-        if task.isArchived { return "archived" }
-        if task.isFinished || task.isSatisfied(at: now, calendar: model.calendar) { return "done" }
-        if task.isSnoozed(at: now) { return "snoozed" }
-        return task.isOutstanding(at: now) ? "due" : "upcoming"
+        switch checkMark {
+        case .archived: "archived"
+        case .finished: "done"
+        case .doneTodayNextWindow: "doneToday"
+        case .open:
+            if task.isSnoozed(at: now) { "snoozed" }
+            else { task.isOutstanding(at: now) ? "due" : "upcoming" }
+        }
     }
 
     private var checkSymbol: String {
-        if task.isArchived { return "archivebox" }
-        if isDone { return "checkmark.circle.fill" }
-        return needsScan ? "wave.3.right.circle" : "circle"
+        switch checkMark {
+        case .archived: "archivebox"
+        case .finished: "checkmark.circle.fill"
+        case .doneTodayNextWindow: "arrow.clockwise.circle.fill"
+        case .open: needsScan ? "wave.3.right.circle" : "circle"
+        }
     }
 
     private var checkColor: Color {
-        if task.isArchived { return .secondary }
-        if isDone { return .green }
-        return task.isOutstanding(at: now) ? .orange : .secondary
+        switch checkMark {
+        case .archived: .secondary
+        case .finished: .green
+        case .doneTodayNextWindow: .yellow
+        case .open: task.isOutstanding(at: now) ? .orange : .secondary
+        }
     }
 
     private var statusText: String {
@@ -123,7 +136,7 @@ struct NagRow: View {
             let snoozes = task.snoozesLeft.map { $0 == 0 ? " · no snoozes left" : " · \($0) snooze\($0 == 1 ? "" : "s") left" } ?? ""
             return (overdue < 60 ? "Due now" : "Overdue \(NagFormat.duration(overdue))") + snoozes
         }
-        if !task.isFinished, task.isSatisfied(at: now, calendar: model.calendar) {
+        if !task.isFinished, task.wasCompleted(on: now, calendar: model.calendar) {
             return "Done today · next \(task.startAt.formatted(.relative(presentation: .named)))"
         }
         return "Starts \(task.startAt.formatted(.relative(presentation: .named)))"

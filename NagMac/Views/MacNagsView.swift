@@ -90,10 +90,10 @@ private struct MacNagRow: View {
             Button {
                 if task.isFinished { model.reopen(task.id) } else { model.complete(task.id) }
             } label: {
-                Image(systemName: task.isArchived ? "archivebox" : done ? "checkmark.circle.fill" : "circle")
+                Image(systemName: checkSymbol)
                     .font(.title3)
                     .contentTransition(.symbolEffect(.replace.downUp))
-                    .foregroundStyle(done ? Color.green : task.isOutstanding(at: now) ? .orange : .secondary)
+                    .foregroundStyle(checkColor)
             }
             .buttonStyle(.plain)
             .disabled(task.isArchived || (!task.isFinished && (model.needsPhoneScan(task) || !task.canComplete(at: now, calendar: model.calendar))))
@@ -164,8 +164,26 @@ private struct MacNagRow: View {
         }
     }
 
-    private var done: Bool {
-        !task.isArchived && (task.isFinished || task.isSatisfied(at: now, calendar: model.calendar))
+    private var checkMark: NagCheckMark {
+        task.checkMark(at: now, calendar: model.calendar)
+    }
+
+    private var checkSymbol: String {
+        switch checkMark {
+        case .archived: "archivebox"
+        case .finished: "checkmark.circle.fill"
+        case .doneTodayNextWindow: "arrow.clockwise.circle.fill"
+        case .open: "circle"
+        }
+    }
+
+    private var checkColor: Color {
+        switch checkMark {
+        case .archived: .secondary
+        case .finished: .green
+        case .doneTodayNextWindow: .yellow
+        case .open: task.isOutstanding(at: now) ? .orange : .secondary
+        }
     }
 
     private var status: String {
@@ -188,7 +206,9 @@ private struct MacNagRow: View {
             let left = task.snoozesLeft.map { " · \($0) snooze\($0 == 1 ? "" : "s") left" } ?? ""
             return (overdue < 60 ? "Due now" : "Overdue \(NagFormat.duration(overdue))") + left
         }
-        if done { return "Done today · next \(task.startAt.formatted(.relative(presentation: .named)))" }
+        if task.wasCompleted(on: now, calendar: model.calendar) {
+            return "Done today · next \(task.startAt.formatted(.relative(presentation: .named)))"
+        }
         return "Starts \(task.startAt.formatted(.relative(presentation: .named)))"
     }
 }

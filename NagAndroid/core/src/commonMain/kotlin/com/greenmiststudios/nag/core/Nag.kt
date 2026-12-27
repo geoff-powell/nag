@@ -113,6 +113,20 @@ data class Nag(
         return !archived && !completed && (schedule.repeat == Repeat.Once || due < tomorrow)
     }
 
+    fun wasCompleted(now: Long, zone: TimeZone): Boolean {
+        val done = lastCompleted ?: return false
+        return Instant.fromEpochMilliseconds(done).toLocalDateTime(zone).date ==
+            Instant.fromEpochMilliseconds(now).toLocalDateTime(zone).date
+    }
+
+    /** Completed today; the next time window is still ahead. */
+    fun isDoneTodayAwaitingNextWindow(now: Long, zone: TimeZone) =
+        window != null && !archived && !completed && wasCompleted(now, zone) && due > now
+
+    /** The list check looks finished: a one-off that's done, or a repeating nag completed today. */
+    fun showsFinishedCheck(now: Long, zone: TimeZone) =
+        completed || (wasCompleted(now, zone) && !canComplete(now, zone) && !isDoneTodayAwaitingNextWindow(now, zone))
+
     fun complete(now: Long, zone: TimeZone): Nag {
         if (!canComplete(now, zone)) return this
         val next = window?.nextStart(maxOf(now, due), zone) ?: schedule.next(maxOf(now, due), zone)
