@@ -1,0 +1,79 @@
+name: Retry unassigned runs
+
+# GitHub cancels a job that no hosted runner picks up within about 15 minutes, which happens often for
+# macOS, and the run then ends as failed. When a job was cancelled for that reason, re-run the run's
+# failed and cancelled jobs, up to MAX_ATTEMPTS. Runs cancelled by hand or replaced by a newer push are
+# left alone.
+#
+# Re-runs use the RETRY_TOKEN secret (a fine-grained token for this repository with Actions read and
+# write), so they act as its owner. GitHub doesn't document whether a re-run made with GITHUB_TOKEN
+# still sends the workflow_run event that Deploy and this workflow wait for.
+
+on:
+  workflow_run:
+    workflows: [Tests, Android, Windows, Deploy]
+    types: [completed]
+  # To retry one run by hand, or check this workflow against a past run.
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: ID of the run to retry
+        required: true
+
+permissions:
+  actions: read
+  checks: read
+
+jobs:
+  retry:
+    name: Re-run if no runner picked it up
+    if: github.event_name == 'workflow_dispatch' || contains(fromJSON('["failure", "cancelled"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ secrets.RETRY_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
+      MAX_ATTEMPTS: '4'
+    steps:
+      - run: |
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "::error::Set the RETRY_TOKEN secret (fine-grained token, this repository, Actions read and write)."
+            exit 1
+          fi
+
+          IFS=$'\t' read -r conclusion attempt workflow_id branch event < <(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" \
+            --jq '[.conclusion, .run_attempt, .workflow_id, .head_branch, .event] | @tsv')
+          if [[ "$conclusion" != failure && "$conclusion" != cancelled ]]; then
+            echo "Run $RUN_ID ended as $conclusion. Not retrying."
+            exit 0
+          fi
+          if (( attempt >= MAX_ATTEMPTS )); then
+            echo "::warning::Run $RUN_ID was cancelled on attempt $attempt, the last one allowed. Not retrying."
+            exit 0
+          fi
+
+          unassigned=false
+          for job in $(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$attempt/jobs" --paginate \
+              --jq '.jobs[] | select(.conclusion == "cancelled") | .id'); do
+            if gh api "repos/$GH_REPO/check-runs/$job/annotations" --jq '.[].message' \
+                | grep -q 'was not acquired by Runner'; then
+              unassigned=true
+              break
+            fi
+          done
+          if [[ "$unassigned" != true ]]; then
+            echo "Run $RUN_ID was cancelled for another reason. Not retrying."
+            exit 0
+          fi
+
+          # Re-running a run that a newer one replaced would cancel the newer one (Tests cancels in progress).
+          latest="$(gh api -X GET "repos/$GH_REPO/actions/workflows/$workflow_id/runs" \
+            -f branch="$branch" -f event="$event" -F per_page=1 --jq '.workflow_runs[0].id')"
+          if [[ "$latest" != "$RUN_ID" ]]; then
+            echo "Run $RUN_ID has been replaced by run $latest. Not retrying."
+            exit 0
+          fi
+
+          echo "No runner picked up run $RUN_ID (attempt $attempt). Re-running its failed and cancelled jobs."
+          gh run rerun "$RUN_ID" --failed
