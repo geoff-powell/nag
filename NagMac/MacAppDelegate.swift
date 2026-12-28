@@ -7,9 +7,10 @@ import NagKit
 /// the main window.
 @MainActor
 final class MacAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
-    let model = MacModel(store: .shared)
+    let model = MacUITesting.isActive ? MacUITesting.makeModel() : MacModel(store: .shared)
     let mcp = MCPController()
-    private lazy var mainWindow = MainWindowController(model: model, mcp: mcp)
+    let updater = AppUpdater()
+    private lazy var mainWindow = MainWindowController(model: model, mcp: mcp, updater: updater)
     private lazy var shieldPanel = ShieldPanelController()
     private lazy var nagPanel = NagPanelController(model: model)
     private lazy var blocker = AppBlocker { [weak self] app, profile in
@@ -18,6 +19,7 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
 
     override init() {
         super.init()
+        MacUITesting.startReportingUsage()
         // Shortcuts can launch Nag to run an intent, so register before launch finishes.
         let model = model
         AppDependencyManager.shared.add(dependency: model)
@@ -41,7 +43,13 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
         model.openMainWindow = { [weak self] in self?.mainWindow.show() }
         model.onChange = { [weak self] in self?.enforce() }
         model.start()
+        if MacUITesting.isActive {
+            // Tests reach the menu bar and the main window themselves; no MCP server or first-run flow.
+            return
+        }
         mcp.start()
+        updater.canRelaunch = { [model] in model.strictEngagedLock == nil }
+        updater.start()
 
         if !model.hasLaunchedBefore {
             model.markLaunched()
@@ -138,9 +146,14 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
             if let taskID { await model.snoozeFromNotification(taskID) }
         case NagID.Action.undo:
             if let taskID { await model.undoFromNotification(taskID) }
+        case NagID.Action.tickNext:
+            if let taskID { await model.tickNextFromNotification(taskID) }
         default:
+            model.reload()
             if let profileID {
                 model.showUnlock(profileID)
+            } else if let listID = taskID.flatMap(model.state.task)?.listID {
+                model.openList(listID)
             } else {
                 model.section = .nags
                 mainWindow.show()

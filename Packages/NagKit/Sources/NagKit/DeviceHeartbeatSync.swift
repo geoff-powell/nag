@@ -9,7 +9,6 @@ import NagCore
 /// entitlement nothing arrives, and the iPhone nags as usual.
 public final class DeviceHeartbeatSync: @unchecked Sendable {
     public static let storageKey = "nag.devices.v1"
-    static let deviceIDKey = "nag.deviceID"
 
     public let deviceID: String
     private let platform: DevicePlatform
@@ -27,12 +26,7 @@ public final class DeviceHeartbeatSync: @unchecked Sendable {
         defaults: UserDefaults = .standard,
         onRemoteChange: @escaping @Sendable () -> Void
     ) {
-        if let existing = defaults.string(forKey: Self.deviceIDKey) {
-            deviceID = existing
-        } else {
-            deviceID = UUID().uuidString
-            defaults.set(deviceID, forKey: Self.deviceIDKey)
-        }
+        deviceID = DeviceIdentity.id(in: defaults)
         self.platform = platform
         self.store = store
         self.cloud = cloud

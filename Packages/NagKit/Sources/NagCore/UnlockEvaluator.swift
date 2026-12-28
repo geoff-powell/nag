@@ -87,7 +87,7 @@ public enum UnlockEvaluator {
             return make(done == tasks.count, "\(done) of \(tasks.count) done", Double(done) / Double(tasks.count))
 
         case .clearDueNags:
-            let due = state.tasks.filter { $0.isOutstanding(at: now) }.count
+            let due = state.dueCount(at: now, calendar: calendar)
             return make(due == 0, due == 0 ? "Nothing due" : due == 1 ? "1 nag still due" : "\(due) nags still due")
 
         case .scanKey(let keyID):

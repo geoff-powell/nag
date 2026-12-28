@@ -120,6 +120,8 @@ extension NagTask {
             proof: proof,
             source: source,
             link: link,
+            placeTrigger: placeTrigger,
+            window: window,
             now: now
         )
     }
@@ -127,7 +129,7 @@ extension NagTask {
     /// A custom-schedule nag needs at least one time, and every time needs at least one day.
     public var hasValidSchedule: Bool {
         switch repeatRule {
-        case .custom: !times.isEmpty && times.allSatisfy(\.isValid)
+        case .custom: window.map(\.isValid) ?? (!times.isEmpty && times.allSatisfy(\.isValid))
         case .everyNDays: repeatEvery >= 1
         case .monthly: (1...31).contains(monthDay)
         default: true
@@ -138,7 +140,8 @@ extension NagTask {
     public func occurrence(after date: Date, calendar: Calendar) -> Date? {
         switch repeatRule {
         case .custom:
-            times.compactMap { $0.occurrence(after: date, calendar: calendar) }.min()
+            activeWindow.map { $0.nextStart(after: date, calendar: calendar) }
+                ?? times.compactMap { $0.occurrence(after: date, calendar: calendar) }.min()
         case .everyNDays:
             repeatRule.everyNDaysOccurrence(after: date, anchor: startAt, every: repeatEvery, calendar: calendar)
         case .monthly:
@@ -152,7 +155,15 @@ extension NagTask {
     /// changed since `previous`, moves `startAt` to the next scheduled time after `now`.
     public mutating func alignStartToSchedule(previous: NagTask?, now: Date, calendar: Calendar) {
         guard repeatRule == .custom, hasValidSchedule else { return }
-        if let previous, previous.repeatRule == .custom, previous.times == times { return }
+        if let previous, previous.repeatRule == .custom, previous.times == times, previous.window == window { return }
+        // A new window that's already open starts nagging now rather than at the next one.
+        if let current = activeWindow?.instance(containing: now, calendar: calendar)?.start {
+            if current != startAt {
+                startAt = current
+                startedAt = nil
+            }
+            return
+        }
         if let next = occurrence(after: now, calendar: calendar), next != startAt {
             startAt = next
             startedAt = nil
@@ -173,6 +184,14 @@ extension NagTask {
     /// The current occurrence has started and isn't done. Snoozed nags are still outstanding.
     public func isOutstanding(at now: Date) -> Bool {
         !isArchived && !isFinished && startAt <= now
+    }
+
+    /// How far ahead a nag can start and still count as coming up. Anything later is in the future.
+    public static let futureHorizon: TimeInterval = 24 * 60 * 60
+
+    /// The current occurrence starts more than `futureHorizon` from now.
+    public func isFuture(at now: Date) -> Bool {
+        !isArchived && !isFinished && startAt.timeIntervalSince(now) > Self.futureHorizon
     }
 
     /// Nag notifications should be going off right now.
@@ -209,12 +228,49 @@ extension NagTask {
 
     /// Counts toward an unlock. One-off nags must be done; repeating nags must have nothing left today.
     public func isSatisfied(at now: Date, calendar: Calendar) -> Bool {
-        isRepeating ? startAt >= calendar.endOfDay(for: now) : completedAt != nil
+        if isRepeating { return startAt >= calendar.endOfDay(for: now) }
+        // A repeating place nag waiting for its next visit has nothing left to do.
+        return completedAt != nil || (repeatsAtPlace && isAwaitingPlace)
+    }
+
+    /// This nag was marked done on `now`'s calendar day.
+    public func wasCompleted(on now: Date, calendar: Calendar) -> Bool {
+        lastCompletedAt.map { calendar.isDate($0, inSameDayAs: now) } == true
+    }
+
+    /// Completed today, and the next time window is still ahead. The list shows a yellow recurring
+    /// arrow for this, rather than a finished check.
+    public func isDoneTodayAwaitingNextWindow(at now: Date, calendar: Calendar) -> Bool {
+        activeWindow != nil
+            && !isArchived
+            && wasCompleted(on: now, calendar: calendar)
+            && !isOutstanding(at: now)
+            && startAt > now
+    }
+
+    /// The leading check looks finished: a one-off that's done, or a repeating nag completed today
+    /// that isn't waiting for its next time window, or a repeating place nag done and waiting for the
+    /// next visit. Newly created nags with nothing due today stay open.
+    public func showsFinishedCheck(at now: Date, calendar: Calendar) -> Bool {
+        isFinished
+            || (repeatsAtPlace && isAwaitingPlace && lastCompletedAt != nil)
+            || (wasCompleted(on: now, calendar: calendar) && isSatisfied(at: now, calendar: calendar)
+                && !isDoneTodayAwaitingNextWindow(at: now, calendar: calendar))
+    }
+
+    /// How the nag list's leading control should look, ignoring a required key scan.
+    public func checkMark(at now: Date, calendar: Calendar) -> NagCheckMark {
+        if isArchived { return .archived }
+        if isDoneTodayAwaitingNextWindow(at: now, calendar: calendar) { return .doneTodayNextWindow }
+        if showsFinishedCheck(at: now, calendar: calendar) { return .finished }
+        return .open
     }
 
     /// Done is available: one-off nags until finished, repeating nags for today's or an overdue occurrence.
     public func canComplete(at now: Date, calendar: Calendar) -> Bool {
-        !isArchived && (isRepeating ? startAt < calendar.endOfDay(for: now) : completedAt == nil)
+        guard !isArchived else { return false }
+        if isRepeating { return startAt < calendar.endOfDay(for: now) }
+        return completedAt == nil && !(repeatsAtPlace && isAwaitingPlace)
     }
 
     public var snoozesLeft: Int? {
@@ -225,7 +281,9 @@ extension NagTask {
         isOutstanding(at: now) && (snoozesLeft ?? 1) > 0
     }
 
-    public mutating func complete(at now: Date, calendar: Calendar) {
+    /// Marks the current occurrence done. `keyScanned` says the nag's key was scanned to prove it, which
+    /// only the app can check; it's kept for the completion history.
+    public mutating func complete(at now: Date, calendar: Calendar, keyScanned: Bool = false) {
         guard !isArchived else { return }
         let undo = CompletionUndo(
             startAt: startAt,
@@ -234,7 +292,8 @@ extension NagTask {
             lastCompletedAt: lastCompletedAt,
             completedAt: completedAt,
             startedAt: startedAt,
-            completedAtMoment: now
+            completedAtMoment: now,
+            keyScanned: keyScanned
         )
         lastCompletedAt = now
         snoozedUntil = nil
@@ -246,6 +305,9 @@ extension NagTask {
             let base = max(now, startAt)
             startAt = occurrence(after: base, calendar: calendar)
                 ?? base.addingTimeInterval(86_400)
+        } else if repeatsAtPlace {
+            // Waits for the next arrival (or departure) instead of finishing.
+            waitForPlace()
         } else {
             completedAt = now
         }
@@ -291,4 +353,13 @@ extension NagTask {
         updatedAt = now
         return true
     }
+}
+
+/// The nag list's leading check: empty until done, a finished check, or a recurring arrow after a
+/// windowed nag is done for today.
+public enum NagCheckMark: Equatable, Sendable {
+    case archived
+    case finished
+    case doneTodayNextWindow
+    case open
 }

@@ -1,4 +1,5 @@
 @preconcurrency import FamilyControls
+import CoreLocation
 import Foundation
 import NagKit
 import Observation
@@ -15,20 +16,31 @@ final class AppModel {
     private(set) var state: NagState
     private(set) var screenTimeStatus: AuthorizationStatus
     private(set) var notificationStatus: UNAuthorizationStatus = .notDetermined
+    /// The latest reward for finishing something in the app. RootView plays its haptic.
+    private(set) var celebration: Celebration?
+
+    /// Changes when completion history from another device arrives, so an open weekly review reloads.
+    private(set) var historyRevision = 0
 
     var calendar: Calendar { .current }
 
     @ObservationIgnored private var changeObservation: SharedStore.ChangeObservation?
     @ObservationIgnored private var cloudSync: CloudTaskSync?
     @ObservationIgnored private var quietHoursSync: QuietHoursSync?
+    @ObservationIgnored private var historySync: CloudHistorySync?
     @ObservationIgnored private var heartbeatSync: DeviceHeartbeatSync?
     @ObservationIgnored private var buddySharedSync: BuddySharedSync?
     /// Accountability buddy. `nil` in UI tests, which must never touch iCloud.
     @ObservationIgnored private(set) var buddy: BuddyController?
     @ObservationIgnored private var syncTask: Task<Void, Never>?
+    @ObservationIgnored private(set) var placeMonitor: PlaceMonitor?
+    /// Location access, mirrored from `placeMonitor` so views update when it changes.
+    private(set) var locationStatus: CLAuthorizationStatus = .notDetermined
     /// UI tests: no iCloud, and no shields, DeviceActivity schedules or notifications. On a real
     /// iPhone those are shared with the user's real Nag, so a test run must not touch them.
     @ObservationIgnored private let isolated: Bool
+    @ObservationIgnored private var celebrationCount = 0
+    @ObservationIgnored private let celebrationSeed = UInt64.random(in: .min ... .max)
 
     init(store: SharedStore, isolated: Bool = false) {
         self.store = store
@@ -38,11 +50,13 @@ final class AppModel {
     }
 
     func start() {
-        // Extensions write to the store too (a schedule locking, a timed unlock expiring).
+        // Extensions write to the store too (a schedule locking, a timed unlock expiring). Any write
+        // can log a completion, so the history is published after it as well.
         changeObservation = store.observeChanges { [weak self] in
             Task { @MainActor in
                 self?.reload()
                 self?.cloudSync?.reconcile()
+                self?.historySync?.reconcile()
             }
         }
         guard !isolated else { return }
@@ -62,6 +76,11 @@ final class AppModel {
         }
         quietHoursSync = quietHours
         quietHours.start()
+        let history = CloudHistorySync(store: store) { [weak self] in
+            Task { @MainActor in self?.historyRevision += 1 }
+        }
+        historySync = history
+        history.start()
         // A Mac starting or stopping use re-plans, so the iPhone eases off or picks the nag back up.
         let heartbeat = DeviceHeartbeatSync(platform: .iPhone, store: store) { [weak self] in
             Task { @MainActor in
@@ -82,7 +101,41 @@ final class AppModel {
             // Re-register each launch so CloudKit's change pushes keep arriving.
             UIApplication.shared.registerForRemoteNotifications()
         }
+        startPlaceMonitor()
         sync()
+    }
+
+    /// Started during launch, because iOS relaunches Nag in the background to deliver an arrival or
+    /// departure, and only a monitor opened then receives it.
+    private func startPlaceMonitor() {
+        let monitor = PlaceMonitor(store: store) { [weak self] started in
+            self?.placeEventArrived(started: started)
+        }
+        monitor.onAuthorizationChange = { [weak self] in
+            guard let self, let monitor = self.placeMonitor else { return }
+            self.locationStatus = monitor.authorization
+            monitor.refresh(state: self.state)
+        }
+        placeMonitor = monitor
+        locationStatus = monitor.authorization
+        monitor.start()
+    }
+
+    /// An arrival or departure was recorded. Locks, shields and notifications catch up through the
+    /// usual sync, and nags it started nag straight away.
+    private func placeEventArrived(started: [UUID]) {
+        let background = UIApplication.shared.beginBackgroundTask(withName: "nag.place")
+        reload()
+        cloudSync?.reconcile()
+        sync()
+        Task {
+            await waitForSync()
+            for id in started {
+                guard let task = state.task(id), let trigger = task.placeTrigger else { continue }
+                await NotificationSync.nagNow(task, placeName: state.placeName(trigger.place))
+            }
+            if background != .invalid { UIApplication.shared.endBackgroundTask(background) }
+        }
     }
 
     func becameActive() {
@@ -91,6 +144,7 @@ final class AppModel {
         quietHoursSync?.reconcile()
         heartbeatSync?.reconcile()
         buddySharedSync?.reconcile()
+        historySync?.reconcile()
         sync()
         Task { await refreshPermissions() }
         Task { await buddy?.refresh() }
@@ -124,6 +178,8 @@ final class AppModel {
     /// Runs NagEngine after any earlier sync finishes, so syncs never overlap.
     func sync() {
         guard !isolated else { return }
+        // Cheap when nothing changed: only places that are new, moved or no longer needed are touched.
+        placeMonitor?.refresh(state: state)
         let previous = syncTask
         let store = store
         syncTask = Task {
@@ -143,7 +199,7 @@ final class AppModel {
     // MARK: - Nags
 
     var outstandingCount: Int {
-        state.tasks.filter { $0.isOutstanding(at: .now) }.count
+        state.dueCount(at: .now, calendar: calendar)
     }
 
     /// The key a nag must be scanned with, if it has one that still exists.
@@ -152,26 +208,21 @@ final class AppModel {
     }
 
     func saveTask(_ task: NagTask) {
-        update { $0.save(task, now: .now) }
+        update { state in
+            let saved = state.save(task, now: .now)
+            // A list has at most one nag, so linking this one unlinks any other.
+            if let listID = saved.listID { state.link(taskID: saved.id, toList: listID, at: .now) }
+        }
     }
 
     /// Adds a nag from Shortcuts or Siri, or updates the one made earlier from the same source item.
     @discardableResult
-    func apply(_ request: NagRequest, preset: NagPreset? = nil) throws(NagRequestError) -> NagDraft {
+    func apply(_ request: NagRequest) throws(NagRequestError) -> NagDraft {
         var result: Result<NagDraft, NagRequestError> = .failure(.missingTitle)
         let calendar = calendar
         update { state in
             do throws(NagRequestError) {
-                var draft = try state.apply(request, now: .now, calendar: calendar)
-                if let preset, let index = state.tasks.firstIndex(where: { $0.id == draft.task.id }) {
-                    preset.apply(to: &state.tasks[index], keys: state.keys, now: .now, calendar: calendar)
-                    // Explicit parameters override the preset's starting values.
-                    if let intervalMinutes = request.intervalMinutes {
-                        state.tasks[index].style.intervalMinutes = intervalMinutes
-                    }
-                    draft.task = state.tasks[index]
-                }
-                result = .success(draft)
+                result = .success(try state.apply(request, now: .now, calendar: calendar))
             } catch {
                 result = .failure(error)
             }
@@ -215,10 +266,11 @@ final class AppModel {
     @discardableResult
     func complete(_ id: UUID, scannedFingerprint fingerprint: String) -> Bool {
         guard let task = state.task(id), !task.isArchived else { return false }
-        if let key = proofKey(for: task), key.fingerprint != fingerprint { return false }
+        let key = proofKey(for: task)
+        if let key, key.fingerprint != fingerprint { return false }
         // The key was verified here. NagActions has no scanned-key escape hatch so callers outside
         // the app can never bypass proof requirements.
-        mutateTask(id) { $0.complete(at: .now, calendar: calendar) }
+        mutateTask(id) { $0.complete(at: .now, calendar: calendar, keyScanned: key != nil) }
         return true
     }
 
@@ -245,8 +297,14 @@ final class AppModel {
         perform { try NagActions.start(taskID: id, store: $0, now: .now, calendar: calendar) }
     }
 
+    /// What got done, on this device and others through iCloud, for the weekly review. Read on demand:
+    /// it isn't part of `state`.
+    func loadHistory() -> CompletionHistory {
+        store.loadHistory()
+    }
+
     func clearFinished() {
-        let finished = state.tasks.filter { !$0.isArchived && $0.isFinished && canDeleteTask($0.id) }.map(\.id)
+        let finished = state.tasks.filter { !$0.isArchived && $0.isClearable && canDeleteTask($0.id) }.map(\.id)
         guard !finished.isEmpty else { return }
         update { state in
             for id in finished { state.deleteTask(id, at: .now) }
@@ -282,6 +340,87 @@ final class AppModel {
     func startFromNotification(_ id: UUID) async {
         reload()
         start(id)
+        await waitForSync()
+    }
+
+    // MARK: - Lists
+
+    func saveList(_ list: TaskList) {
+        update { state in
+            var list = list
+            list.title = list.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if state.list(list.id) != list { list.updatedAt = .now }
+            state.upsertList(list)
+        }
+    }
+
+    /// Saves a list from its editor along with its reminder: `nag` is linked to the list (created if
+    /// new), or `nil` unlinks whichever nag the list had.
+    func saveList(_ editedList: TaskList, nag: NagTask?) {
+        let calendar = calendar
+        update { state in
+            var list = state.list(editedList.id) ?? editedList
+            let title = editedList.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if list.title != title || list.stopNagWhenDone != editedList.stopNagWhenDone {
+                list.title = title
+                list.stopNagWhenDone = editedList.stopNagWhenDone
+                list.updatedAt = .now
+            }
+            list.setTags(editedList.tagIDs, now: .now)
+            state.upsertList(list)
+            guard var nag else {
+                state.unlinkList(list.id, at: .now)
+                return
+            }
+            let previous = state.task(nag.id)
+            nag.listID = list.id
+            nag.moveStartOffWeekendIfWeekdays(calendar: calendar)
+            nag.alignStartToSchedule(previous: previous, now: .now, calendar: calendar)
+            nag.adoptLiveState(from: previous)
+            state.save(nag, now: .now)
+            state.link(taskID: nag.id, toList: list.id, at: .now)
+        }
+    }
+
+    func deleteList(_ id: UUID) {
+        update { $0.deleteList(id, at: .now) }
+    }
+
+    func mutateList(_ id: UUID, _ change: (inout TaskList) -> Void) {
+        update { state in
+            guard let index = state.lists.firstIndex(where: { $0.id == id }) else { return }
+            change(&state.lists[index])
+        }
+    }
+
+    func addItem(_ title: String, to listID: UUID) {
+        mutateList(listID) { $0.addItem(title, now: .now) }
+    }
+
+    func setItem(_ itemID: UUID, inList listID: UUID, done: Bool) {
+        update { $0.setItem(itemID, inList: listID, done: done, at: .now) }
+    }
+
+    func deleteItem(_ itemID: UUID, from listID: UUID) {
+        mutateList(listID) { $0.deleteItem(itemID, now: .now) }
+    }
+
+    func saveTag(_ tag: ListTag) {
+        update { state in
+            var tag = tag
+            tag.name = tag.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            tag.updatedAt = .now
+            state.upsertTag(tag)
+        }
+    }
+
+    func deleteTag(_ id: UUID) {
+        update { $0.deleteTag(id, at: .now) }
+    }
+
+    func tickNextFromNotification(_ taskID: UUID) async {
+        reload()
+        perform { try NagActions.tickNextItem(taskID: taskID, store: $0, now: .now) }
         await waitForSync()
     }
 
@@ -334,6 +473,7 @@ final class AppModel {
                 updated.lastScheduledLockAt = state.profiles[index].lastScheduledLockAt
                 updated.lastFocusLockAt = state.profiles[index].lastFocusLockAt
                 updated.autoLockPausedUntil = state.profiles[index].autoLockPausedUntil
+                updated.lastPlaceLockAt = state.profiles[index].lastPlaceLockAt
                 state.profiles[index] = updated
             } else {
                 state.profiles.append(profile)
@@ -432,6 +572,48 @@ final class AppModel {
             )
         }
         await waitForSync()
+    }
+
+    // MARK: - Places
+
+    func savePlace(_ place: SavedPlace) {
+        update { $0.savePlace(place) }
+    }
+
+    func deletePlace(_ id: UUID) {
+        update { $0.deletePlace(id) }
+    }
+
+    func linkPlace(_ ref: PlaceRef, to placeID: UUID?) {
+        update { $0.linkPlace(ref, to: placeID) }
+    }
+
+    /// Asks for location access: "While Using" first, then "Always" once that's granted.
+    func requestLocation() {
+        guard let placeMonitor else { return }
+        if locationStatus == .notDetermined {
+            placeMonitor.requestWhenInUse()
+        } else if locationStatus == .authorizedWhenInUse {
+            placeMonitor.requestAlways()
+        }
+    }
+
+    // MARK: - Celebrations
+
+    /// Picks the reward for a nag finished or a lock unlocked from the app's own UI, and returns it so
+    /// the view can play the animation where it happened. Widget, Siri and notification completions
+    /// don't celebrate.
+    @discardableResult
+    func celebrate(reduceMotion: Bool) -> Celebration {
+        let celebration = Celebration.make(
+            index: celebrationCount,
+            seed: celebrationSeed,
+            haptics: state.settings.haptics,
+            reduceMotion: reduceMotion
+        )
+        celebrationCount += 1
+        self.celebration = celebration
+        return celebration
     }
 
     // MARK: - Settings

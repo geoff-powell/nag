@@ -4,10 +4,12 @@ import SwiftUI
 struct NagListView: View {
     @Environment(AppModel.self) private var model
     @Environment(Router.self) private var router
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var editor: TaskEditorItem?
     @State private var feedbackTick = 0
     @State private var undo: (taskID: UUID, deadline: Date)?
     @State private var snoozeTaskID: UUID?
+    @State private var showingReview = false
 
     var body: some View {
         NavigationStack {
@@ -18,6 +20,9 @@ struct NagListView: View {
             }
             .navigationTitle("Nags")
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Weekly review", systemImage: "chart.bar.xaxis") { showingReview = true }
+                }
                 ToolbarItem(placement: .primaryAction) {
                     Button("New nag", systemImage: "plus") { editor = .new }
                 }
@@ -25,10 +30,23 @@ struct NagListView: View {
             .sheet(item: $editor) { item in
                 TaskEditorView(task: item.task)
             }
+            .sheet(isPresented: $showingReview) {
+                NavigationStack {
+                    WeeklyReviewView()
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Done") { showingReview = false }
+                            }
+                        }
+                }
+            }
         }
         .overlay(alignment: .bottom) {
             if let undo {
                 HStack(spacing: Space.m) {
+                    CelebrationMark(model.celebration)
+                        .font(.title3)
+                        .foregroundStyle(.green)
                     Text("Marked done")
                     Button("Undo") {
                         withAnimation(Motion.list) {
@@ -61,6 +79,11 @@ struct NagListView: View {
             if !groups.later.isEmpty {
                 Section("Coming up") {
                     ForEach(groups.later) { row($0, now: now) }
+                }
+            }
+            if !groups.future.isEmpty {
+                Section("Future") {
+                    ForEach(groups.future) { row($0, now: now) }
                 }
             }
             if !groups.done.isEmpty {
@@ -100,7 +123,7 @@ struct NagListView: View {
         // Also animates changes that don't come from a tap here: a nag coming due, or Done and
         // Snooze from a notification or another device.
         .animation(Motion.list, value: groups.signature)
-        .sensoryFeedback(.selection, trigger: feedbackTick)
+        .sensoryFeedback(trigger: feedbackTick) { _, _ in model.state.settings.haptics ? .selection : nil }
         // One dialog for the whole list: a dialog per row can fail to present inside a List.
         .confirmationDialog(
             "Snooze for",
@@ -182,8 +205,8 @@ struct NagListView: View {
         }
     }
 
-    /// The check button fills in place before calling this. From the swipe action, the haptic fires
-    /// here and the row waits for the swipe to close before moving to Done.
+    /// The check button fills in place and celebrates before calling this. From the swipe action, the
+    /// celebration's haptic fires here and the row waits for the swipe to close before moving to Done.
     private func complete(_ task: NagTask, fromSwipe: Bool = false) {
         if model.proofKey(for: task) != nil {
             router.showProof(for: task.id)
@@ -196,7 +219,7 @@ struct NagListView: View {
             }
             return
         }
-        feedbackTick += 1
+        model.celebrate(reduceMotion: reduceMotion)
         afterSwipeCloses {
             withAnimation(Motion.list) {
                 model.complete(task.id)
@@ -256,10 +279,11 @@ enum TaskEditorItem: Identifiable {
     }
 }
 
-/// Splits nags into what's due now, what's coming, and what's been done today.
+/// Splits nags into what's due now, what's coming in the next 24 hours, what's further out, and what's been done today.
 struct NagGroups {
     var now: [NagTask] = []
     var later: [NagTask] = []
+    var future: [NagTask] = []
     var done: [NagTask] = []
     var archived: [NagTask] = []
 
@@ -271,14 +295,17 @@ struct NagGroups {
                 now.append(task)
             } else if task.isFinished || task.lastCompletedAt.map({ calendar.isDate($0, inSameDayAs: date) }) == true {
                 done.append(task)
+            } else if task.isFuture(at: date) {
+                future.append(task)
             } else {
                 later.append(task)
             }
         }
         now.sort { $0.startAt < $1.startAt }
         later.sort { $0.startAt < $1.startAt }
+        future.sort { $0.startAt < $1.startAt }
         done.sort { ($0.lastCompletedAt ?? .distantPast) > ($1.lastCompletedAt ?? .distantPast) }
-        signature = [now, later, done, archived].map { section in
+        signature = [now, later, future, done, archived].map { section in
             section.map { "\($0.id)|\($0.isSnoozed(at: date))|\($0.isFinished)" }
         }
     }

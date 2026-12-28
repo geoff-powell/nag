@@ -22,6 +22,8 @@ public struct NagRequest: Hashable, Sendable {
     public var repeatEvery: Int?
     public var monthDay: Int?
     public var times: [NagTime]?
+    /// A starting point for the nag's style and proof. The request's own style fields override it.
+    public var preset: NagPreset?
     public var intervalMinutes: Int?
     public var escalation: Escalation?
     public var snoozeMinutes: Int?
@@ -42,6 +44,7 @@ public struct NagRequest: Hashable, Sendable {
         repeatEvery: Int? = nil,
         monthDay: Int? = nil,
         times: [NagTime]? = nil,
+        preset: NagPreset? = nil,
         intervalMinutes: Int? = nil,
         escalation: Escalation? = nil,
         snoozeMinutes: Int? = nil,
@@ -58,6 +61,7 @@ public struct NagRequest: Hashable, Sendable {
         self.repeatEvery = repeatEvery
         self.monthDay = monthDay
         self.times = times
+        self.preset = preset
         self.intervalMinutes = intervalMinutes
         self.escalation = escalation
         self.snoozeMinutes = snoozeMinutes
@@ -75,6 +79,8 @@ public enum NagRequestError: Error, Hashable, Sendable {
     case invalidSchedule
     case invalidValue(parameter: String, value: String)
     case unsupportedURL
+    /// A repeat Nag has no rule for, such as yearly or every other month.
+    case unsupportedRepeat
 }
 
 extension NagRequestError: LocalizedError {
@@ -84,6 +90,7 @@ extension NagRequestError: LocalizedError {
         case .invalidSchedule: "Custom times need at least one time, and at least one day for each."
         case .invalidValue(let parameter, let value): "“\(value)” isn't a valid \(parameter)."
         case .unsupportedURL: "Nag doesn't recognize this link."
+        case .unsupportedRepeat: "Nag can repeat daily, on weekdays, on certain days each week, every few days or monthly."
         }
     }
 }
@@ -128,6 +135,12 @@ extension NagState {
         if let rule = request.repeatRule ?? (request.times == nil ? nil : .custom) { task.repeatRule = rule }
         if let every = request.repeatEvery { task.repeatEvery = every }
         if let day = request.monthDay { task.monthDay = day }
+        if let preset = request.preset {
+            // `save` stamps `updatedAt` when something changed, so the same preset again changes nothing.
+            let updatedAt = task.updatedAt
+            preset.apply(to: &task, keys: keys, now: now, calendar: calendar)
+            task.updatedAt = updatedAt
+        }
         if let minutes = request.intervalMinutes { task.style.intervalMinutes = minutes }
         if let escalation = request.escalation { task.style.escalation = escalation }
         if let minutes = request.snoozeMinutes { task.style.snoozeMinutes = minutes }
@@ -164,6 +177,10 @@ extension NagState {
         var task = task
         task.title = task.title.trimmingCharacters(in: .whitespacesAndNewlines)
         task.updatedAt = now
+        let previousTrigger = tasks.first { $0.id == task.id }?.placeTrigger
+        if task.placeTrigger != previousTrigger {
+            task.placeTriggerChangedAt = now
+        }
         if let index = tasks.firstIndex(where: { $0.id == task.id }) {
             task.archiveStatus = tasks[index].archiveStatus
             if tasks[index].startAt != task.startAt {
@@ -176,6 +193,34 @@ extension NagState {
             tasks.append(task)
         }
         return task
+    }
+}
+
+extension NagTask {
+    /// An editor holds a snapshot from when it opened. When the stored nag has the same schedule, keeps the
+    /// stored per-occurrence state (snoozes, start, completion) instead of overwriting it with the stale copy.
+    public mutating func adoptLiveState(from stored: NagTask?) {
+        guard let stored,
+              stored.startAt == startAt, stored.repeatRule == repeatRule,
+              stored.repeatEvery == repeatEvery, stored.monthDay == monthDay,
+              stored.times == times, stored.window == window
+        else { return }
+        snoozedUntil = stored.snoozedUntil
+        snoozeCount = stored.snoozeCount
+        startedAt = stored.startedAt
+        completedAt = stored.completedAt
+        lastCompletedAt = stored.lastCompletedAt
+        completionUndo = stored.completionUndo
+        undoneCompletionAt = stored.undoneCompletionAt
+    }
+
+    /// Moves a weekend start to the next weekday for a weekdays-only nag.
+    public mutating func moveStartOffWeekendIfWeekdays(calendar: Calendar) {
+        guard repeatRule == .weekdays,
+              !(2...6).contains(calendar.component(.weekday, from: startAt)),
+              let next = repeatRule.occurrence(after: startAt, anchor: startAt, calendar: calendar)
+        else { return }
+        startAt = next
     }
 }
 
