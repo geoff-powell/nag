@@ -31,6 +31,9 @@ final class AppModel {
     @ObservationIgnored private var quietHoursSync: QuietHoursSync?
     @ObservationIgnored private var historySync: CloudHistorySync?
     @ObservationIgnored private var heartbeatSync: DeviceHeartbeatSync?
+    @ObservationIgnored private var buddySharedSync: BuddySharedSync?
+    /// Accountability buddy. `nil` in UI tests, which must never touch iCloud.
+    @ObservationIgnored private(set) var buddy: BuddyController?
     @ObservationIgnored private var syncTask: Task<Void, Never>?
     @ObservationIgnored private(set) var placeMonitor: PlaceMonitor?
     /// Location access, mirrored from `placeMonitor` so views update when it changes.
@@ -90,6 +93,17 @@ final class AppModel {
         }
         heartbeatSync = heartbeat
         heartbeat.start()
+        let buddyShared = BuddySharedSync(store: store) { [weak self] in
+            Task { @MainActor in self?.reload() }
+        }
+        buddySharedSync = buddyShared
+        buddyShared.start()
+        let buddy = BuddyController(model: self)
+        self.buddy = buddy
+        if state.buddy.sharingEnabled {
+            // Re-register each launch so CloudKit's change pushes keep arriving.
+            UIApplication.shared.registerForRemoteNotifications()
+        }
         startPlaceMonitor()
         sync()
     }
@@ -132,26 +146,35 @@ final class AppModel {
         cloudSync?.reconcile()
         quietHoursSync?.reconcile()
         heartbeatSync?.reconcile()
+        buddySharedSync?.reconcile()
         historySync?.reconcile()
         sync()
         Task { await refreshPermissions() }
+        Task { await buddy?.refresh() }
     }
 
     func reload() {
         state = store.load()
+        buddy?.stateChanged(state)
     }
 
     /// Applies a change to the stored state, then syncs everything that depends on it.
     func update(_ change: (inout NagState) -> Void) {
         let previousQuietHours = state.settings.syncedQuietHours
+        let previousShared = state.buddy.shared
         state = store.update { state in
             change(&state)
+            state.pruneDeletedBuddyItems(at: .now)
             return state
         }
         cloudSync?.reconcile()
         if state.settings.syncedQuietHours != previousQuietHours {
             quietHoursSync?.reconcile()
         }
+        if state.buddy.shared != previousShared {
+            buddySharedSync?.reconcile()
+        }
+        buddy?.stateChanged(state)
         sync()
     }
 
@@ -507,7 +530,7 @@ final class AppModel {
     func deleteProfile(_ id: UUID) {
         guard let profile = state.profile(id), !profile.isEngaged else { return }
         ShieldController.clear(profileID: id)
-        update { $0.profiles.removeAll { $0.id == id } }
+        update { $0.deleteProfile(id, at: .now) }
     }
 
     func lockNow(_ id: UUID) {
