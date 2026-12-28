@@ -100,6 +100,7 @@ struct SettingsView: View {
 
                 Section {
                     NavigationLink("Unlock keys") { KeysView() }
+                    NavigationLink("Accountability buddy") { BuddyView() }
                     NavigationLink("Places") { PlacesView() }
                     NavigationLink("Tags") { TagsView() }
                     NavigationLink("Weekly review") { WeeklyReviewView() }

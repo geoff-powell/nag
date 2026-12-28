@@ -715,6 +715,8 @@ public struct NagState: Codable, Hashable, Sendable {
     /// The latest heartbeats from iCloud, copied here so the DeviceActivity monitor (which can't read
     /// iCloud) plans with them too.
     public var devices: [DeviceHeartbeat]
+    /// Accountability buddy settings. Local to this device; the shared-item set also syncs on its own key.
+    public var buddy: BuddySettings
     /// Saved places. Stay on this device: they're never synced.
     public var places: [SavedPlace]
     /// Whether this device is at each saved place, keyed by place ID. Missing means not known yet.
@@ -734,6 +736,7 @@ public struct NagState: Codable, Hashable, Sendable {
         settings: AppSettings = AppSettings(),
         deletedTasks: [String: Date] = [:],
         devices: [DeviceHeartbeat] = [],
+        buddy: BuddySettings = BuddySettings(),
         places: [SavedPlace] = [],
         placePresence: [String: PlacePresence] = [:],
         placeLinks: [String: UUID] = [:],
@@ -748,6 +751,7 @@ public struct NagState: Codable, Hashable, Sendable {
         self.settings = settings
         self.deletedTasks = deletedTasks
         self.devices = devices
+        self.buddy = buddy
         self.places = places
         self.placePresence = placePresence
         self.placeLinks = placeLinks
@@ -759,7 +763,7 @@ public struct NagState: Codable, Hashable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case tasks, profiles, keys, settings, deletedTasks, devices, places, placePresence, placeLinks
-        case lists, tags, deletedLists, deletedTags
+        case lists, tags, deletedLists, deletedTags, buddy
     }
 
     public init(from decoder: any Decoder) throws {
@@ -770,6 +774,7 @@ public struct NagState: Codable, Hashable, Sendable {
         settings = try c.decodeIfPresent(AppSettings.self, forKey: .settings) ?? AppSettings()
         deletedTasks = try c.decodeIfPresent([String: Date].self, forKey: .deletedTasks) ?? [:]
         devices = (try? c.decodeIfPresent([DeviceHeartbeat].self, forKey: .devices)) ?? []
+        buddy = (try? c.decodeIfPresent(BuddySettings.self, forKey: .buddy)) ?? BuddySettings()
         places = (try? c.decodeIfPresent([SavedPlace].self, forKey: .places)) ?? []
         placePresence = (try? c.decodeIfPresent([String: PlacePresence].self, forKey: .placePresence)) ?? [:]
         placeLinks = (try? c.decodeIfPresent([String: UUID].self, forKey: .placeLinks)) ?? [:]
