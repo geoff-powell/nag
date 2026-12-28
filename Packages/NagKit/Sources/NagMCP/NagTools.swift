@@ -330,6 +330,11 @@ public struct NagTools: Sendable {
             })
             if let label = task.stepLabel { nag["step"] = .string(label) }
         }
+        if let trigger = task.placeTrigger {
+            nag["starts_when"] = .string(trigger.event.label(trigger.place.name).lowercased())
+            nag["repeats_at_place"] = .bool(trigger.repeats)
+            if task.isAwaitingPlace { nag["starts_at"] = nil }
+        }
         return .object(nag)
     }
 

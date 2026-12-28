@@ -74,7 +74,9 @@ public enum NagEngine {
 
         // Repeating notifications can't pause for quiet hours on their own; they rely on the quiet-hours
         // DeviceActivity, which needs Screen Time access.
+        // Without Screen Time there's no DeviceActivity wake at nextWake, so look further ahead.
         let planner = NagPlanner(
+            horizon: state.settings.screenTimeApproved ? 48 * 3600 : 8 * 24 * 3600,
             allowRepeating: state.settings.screenTimeApproved || !state.settings.quietHours.isActive,
             calendar: calendar
         )
@@ -87,6 +89,7 @@ public enum NagEngine {
                 ? DeviceHandoff.handoffUntil(heartbeats: state.devices, now: now)
                 : nil,
             wording: state.wording,
+            lists: state.lists,
             now: now
         )
 
@@ -95,7 +98,7 @@ public enum NagEngine {
                 ActivityScheduler.sync(state: state, plan: plan, now: now, calendar: calendar)
             }
         }
-        await NotificationSync.apply(plan, tasks: state.tasks, now: now)
+        await NotificationSync.apply(plan, tasks: state.activeTasks, now: now)
         if #available(iOS 26, *), Bundle.main.bundleURL.pathExtension == "app" {
             await NagAlarmSync.apply(state: store.load(), now: .now, calendar: calendar)
         }

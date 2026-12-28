@@ -9,10 +9,11 @@ struct MacNagsView: View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
             // The tick's date can be up to 30s old when a change re-renders the list.
             let now = max(context.date, .now)
-            let groups = MacNagGroups(tasks: model.state.tasks, now: now, calendar: model.calendar)
+            let groups = MacNagGroups(state: model.state, now: now, calendar: model.calendar)
             List {
                 section("Now", groups.now, now: now)
                 section("Coming up", groups.later, now: now)
+                section("Future", groups.future, now: now)
                 section("Done", groups.done, now: now)
                 section("Archived", groups.archived, now: now)
             }
@@ -29,7 +30,7 @@ struct MacNagsView: View {
                 }
             }
             // Rows slide between sections however they change: here, the menu bar, a notification or the iPhone.
-            .animation(.snappy(duration: 0.32), value: [groups.now, groups.later, groups.done, groups.archived].map { section in
+            .animation(.snappy(duration: 0.32), value: [groups.now, groups.later, groups.future, groups.done, groups.archived].map { section in
                 section.map { "\($0.id)|\($0.isSnoozed(at: now))|\($0.isStarted(at: now))|\($0.isFinished)" }
             })
         }
@@ -89,10 +90,10 @@ private struct MacNagRow: View {
             Button {
                 if task.isFinished { model.reopen(task.id) } else { model.complete(task.id) }
             } label: {
-                Image(systemName: task.isArchived ? "archivebox" : done ? "checkmark.circle.fill" : "circle")
+                Image(systemName: checkSymbol)
                     .font(.title3)
                     .contentTransition(.symbolEffect(.replace.downUp))
-                    .foregroundStyle(done ? Color.green : task.isOutstanding(at: now) ? .orange : .secondary)
+                    .foregroundStyle(checkColor)
             }
             .buttonStyle(.plain)
             .disabled(task.isArchived || (!task.isFinished && (model.needsPhoneScan(task) || !task.canComplete(at: now, calendar: model.calendar))))
@@ -178,11 +179,34 @@ private struct MacNagRow: View {
         }
     }
 
-    private var done: Bool {
-        !task.isArchived && (task.isFinished || task.isSatisfied(at: now, calendar: model.calendar))
+    private var checkMark: NagCheckMark {
+        task.checkMark(at: now, calendar: model.calendar)
+    }
+
+    private var checkSymbol: String {
+        switch checkMark {
+        case .archived: "archivebox"
+        case .finished: "checkmark.circle.fill"
+        case .doneTodayNextWindow: "arrow.clockwise.circle.fill"
+        case .open: "circle"
+        }
+    }
+
+    private var checkColor: Color {
+        switch checkMark {
+        case .archived: .secondary
+        case .finished: .green
+        case .doneTodayNextWindow: .yellow
+        case .open: task.isOutstanding(at: now) ? .orange : .secondary
+        }
     }
 
     private var status: String {
+        let progress = model.state.linkedList(for: task).map { " · ☑️ \($0.doneCount)/\($0.totalCount)" } ?? ""
+        return baseStatus + progress
+    }
+
+    private var baseStatus: String {
         if task.isArchived { return "Archived" }
         if task.isFinished, let at = task.completedAt { return "Done \(at.formatted(.relative(presentation: .named)))" }
         if task.isSnoozed(at: now), let until = task.snoozedUntil {
@@ -197,7 +221,13 @@ private struct MacNagRow: View {
             let left = task.snoozesLeft.map { " · \($0) snooze\($0 == 1 ? "" : "s") left" } ?? ""
             return (overdue < 60 ? "Due now" : "Overdue \(NagFormat.duration(overdue))") + left
         }
-        if done { return "Done today · next \(task.startAt.formatted(.relative(presentation: .named)))" }
+        if task.isAwaitingPlace, let trigger = task.placeTrigger {
+            let place = model.state.placeName(trigger.place)
+            return task.lastCompletedAt == nil ? trigger.event.label(place) : "Done · again \(trigger.event.label(place).lowercased())"
+        }
+        if task.wasCompleted(on: now, calendar: model.calendar) {
+            return "Done today · next \(task.startAt.formatted(.relative(presentation: .named)))"
+        }
         return "Starts \(task.startAt.formatted(.relative(presentation: .named)))"
     }
 }
@@ -209,7 +239,10 @@ struct MacTaskEditor: View {
     private let original: NagTask?
     @State private var task: NagTask
     @State private var startNow: Bool
-    @State private var limitSnoozes: Bool
+    @State private var showMore = false
+    @State private var useWindow: Bool
+    @State private var window: NagWindow
+    @State private var atPlace: Bool
     @State private var suggesting: Suggestion?
 
     /// Apple Intelligence help in progress.
@@ -230,36 +263,26 @@ struct MacTaskEditor: View {
     private init(task: NagTask, original: NagTask?, startNow: Bool) {
         isNew = original == nil
         self.original = original
+        _useWindow = State(initialValue: task.activeWindow != nil)
+        _window = State(initialValue: task.window ?? NagWindow(weekdays: task.times.first?.weekdays ?? [2, 3, 4, 5, 6]))
+        // The window lives in `window` while editing and goes back on the nag when it's saved.
+        var task = task
+        task.window = nil
         _task = State(initialValue: task)
         _startNow = State(initialValue: startNow)
-        _limitSnoozes = State(initialValue: task.style.maxSnoozes != nil)
+        _atPlace = State(initialValue: task.placeTrigger != nil)
+    }
+
+    private var scheduleIsValid: Bool {
+        isCustom && useWindow ? window.isValid : task.hasValidSchedule
     }
 
     private var isCustom: Bool { task.repeatRule == .custom }
+    private var selectedPreset: NagPreset? { NagPreset.matching(task, keys: model.state.keys) }
 
     var body: some View {
         VStack(spacing: 0) {
             Form {
-                Section("Start from") {
-                    HStack(alignment: .top, spacing: Space.m) {
-                        ForEach(NagPreset.all) { preset in
-                            VStack(alignment: .leading, spacing: Space.s) {
-                                Button {
-                                    preset.apply(to: &task, keys: model.state.keys, now: .now, calendar: .current)
-                                    limitSnoozes = task.style.maxSnoozes != nil
-                                } label: {
-                                    Label(preset.name, systemImage: preset.symbol)
-                                }
-                                .buttonStyle(.bordered)
-                                Text(preset.summary)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-                }
                 Section {
                     TextField("What needs doing?", text: $task.title)
                     TextField("Notes, or the first tiny step", text: $task.notes, axis: .vertical)
@@ -279,63 +302,82 @@ struct MacTaskEditor: View {
                     }
                 }
                 stepsSection
-                Section("When") {
-                    if !isCustom {
-                        if isNew { Toggle("Start nagging now", isOn: $startNow) }
-                        if !startNow || !isNew {
-                            DatePicker("Starts", selection: $task.startAt)
+                Section {
+                    HStack(alignment: .top, spacing: 10) {
+                        ForEach(NagPreset.all) { preset in
+                            MacPresetCard(preset: preset, isSelected: preset == selectedPreset) {
+                                preset.apply(to: &task, keys: model.state.keys, now: .now, calendar: model.calendar)
+                            }
                         }
                     }
-                    Picker("Repeat", selection: $task.repeatRule) {
-                        ForEach(RepeatRule.allCases, id: \.self) { Text($0.label).tag($0) }
-                    }
-                    if task.repeatRule == .everyNDays {
-                        Stepper("Every \(task.repeatEvery) days", value: $task.repeatEvery, in: 1...365)
-                    }
-                    if task.repeatRule == .monthly {
-                        Picker("On day", selection: $task.monthDay) {
-                            ForEach(1...31, id: \.self) { Text("\($0)").tag($0) }
-                        }
-                        Text("Months without that day use their last day.")
-                            .font(.caption)
+                    // Cards fill the row's height, so they line up whatever their summary length.
+                    .fixedSize(horizontal: false, vertical: true)
+                } header: {
+                    Text("Start from")
+                } footer: {
+                    if selectedPreset == nil {
+                        Text("Custom settings. Click a preset to start over.")
                             .foregroundStyle(.secondary)
                     }
                 }
-                if isCustom {
+                if !model.state.places.isEmpty || task.placeTrigger != nil {
+                    Picker("Start", selection: placeModeBinding) {
+                        Text("At a time").tag(false)
+                        Text("At a place").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                }
+                if atPlace {
+                    placeSection
+                } else {
+                    whenSection
+                }
+                if isCustom && !atPlace {
                     timesSection
                 }
+                listSection
                 Section {
                     Picker("Nag every", selection: $task.style.intervalMinutes) {
-                        ForEach([1, 2, 5, 10, 15, 30, 60], id: \.self) { Text(NagFormat.minutes($0)).tag($0) }
+                        ForEach(NagStyleChoices.minutes(NagStyleChoices.intervals, including: task.style.intervalMinutes), id: \.self) {
+                            Text(NagFormat.minutes($0)).tag($0)
+                        }
                     }
                     Picker("Escalation", selection: $task.style.escalation) {
                         ForEach(Escalation.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
-                    Picker("Tone", selection: $task.style.tone) {
-                        Text("Use the default").tag(NagTone?.none)
-                        ForEach(NagTone.allCases, id: \.self) { Text($0.label).tag(NagTone?.some($0)) }
+                    Picker("Snoozes allowed", selection: $task.style.maxSnoozes) {
+                        ForEach(NagStyleChoices.snoozeLimits(including: task.style.maxSnoozes), id: \.self) {
+                            Text(NagStyleChoices.snoozeLimitLabel($0)).tag($0)
+                        }
                     }
-                    Picker("Working time", selection: $task.style.workMinutes) {
-                        ForEach([10, 15, 25, 30, 45, 60, 90], id: \.self) { Text(NagFormat.minutes($0)).tag($0) }
-                    }
-                    Toggle("Break through Focus", isOn: $task.style.breakThroughFocus)
                 } header: {
                     Text("Nagging")
                 } footer: {
-                    Text("After you tap Started, Nag goes quiet for this long, then checks in.")
+                    Text("Snoozed nags still count as due for locks.")
                         .foregroundStyle(.secondary)
                 }
-                Section("Snooze") {
-                    Picker("Snooze for", selection: $task.style.snoozeMinutes) {
-                        ForEach([5, 10, 15, 30, 60], id: \.self) { Text(NagFormat.minutes($0)).tag($0) }
+                Section {
+                    DisclosureGroup("More options", isExpanded: $showMore) {
+                        Picker("Snooze for", selection: $task.style.snoozeMinutes) {
+                            ForEach(NagStyleChoices.minutes(NagStyleChoices.snoozeLengths, including: task.style.snoozeMinutes), id: \.self) {
+                                Text(NagFormat.minutes($0)).tag($0)
+                            }
+                        }
+                        Picker("Tone", selection: $task.style.tone) {
+                            Text("Use the default").tag(NagTone?.none)
+                            ForEach(NagTone.allCases, id: \.self) { Text($0.label).tag(NagTone?.some($0)) }
+                        }
+                        Picker("Working time", selection: $task.style.workMinutes) {
+                            ForEach(NagStyleChoices.minutes(NagStyleChoices.workLengths, including: task.style.workMinutes), id: \.self) {
+                                Text(NagFormat.minutes($0)).tag($0)
+                            }
+                        }
+                        Toggle("Break through Focus", isOn: $task.style.breakThroughFocus)
                     }
-                    Toggle("Limit snoozes", isOn: $limitSnoozes)
-                    if limitSnoozes {
-                        Stepper(
-                            "\(task.style.maxSnoozes ?? 3) per occurrence",
-                            value: Binding(get: { task.style.maxSnoozes ?? 3 }, set: { task.style.maxSnoozes = $0 }),
-                            in: 0...10
-                        )
+                } footer: {
+                    if showMore {
+                        Text("Working time is how long Nag stays quiet after you click Started.")
+                            .foregroundStyle(.secondary)
                     }
                 }
                 if model.needsPhoneScan(task) {
@@ -358,14 +400,22 @@ struct MacTaskEditor: View {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save") {
-                    if isNew && startNow && !isCustom { task.startAt = .now }
+                    if atPlace, task.placeTrigger != nil {
+                        task.repeatRule = .never
+                        // A new or changed trigger waits for the next visit. A nag that's already due keeps nagging.
+                        if original?.placeTrigger != task.placeTrigger || original?.isAwaitingPlace != false {
+                            task.waitForPlace()
+                        }
+                    } else if isNew && startNow && !isCustom {
+                        task.startAt = .now
+                    }
+                    task.setWindow(isCustom && useWindow ? window : nil)
                     task.alignStartToSchedule(previous: original, now: .now, calendar: model.calendar)
-                    if !limitSnoozes { task.style.maxSnoozes = nil }
                     model.saveTask(task)
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(task.title.trimmingCharacters(in: .whitespaces).isEmpty || !task.hasValidSchedule)
+                .disabled(task.title.trimmingCharacters(in: .whitespaces).isEmpty || !scheduleIsValid)
             }
             .padding()
         }
@@ -473,8 +523,181 @@ struct MacTaskEditor: View {
         task.steps.swapAt(index, target)
     }
 
+    private var whenSection: some View {
+        Section("When") {
+            if !isCustom {
+                if isNew { Toggle("Start nagging now", isOn: $startNow) }
+                if !startNow || !isNew {
+                    DatePicker("Starts", selection: $task.startAt)
+                }
+            }
+            Picker("Repeat", selection: $task.repeatRule) {
+                ForEach(RepeatRule.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            if task.repeatRule == .everyNDays {
+                Stepper("Every \(task.repeatEvery) days", value: $task.repeatEvery, in: 1...365)
+            }
+            if task.repeatRule == .monthly {
+                Picker("On day", selection: $task.monthDay) {
+                    ForEach(1...31, id: \.self) { Text("\($0)").tag($0) }
+                }
+                Text("Months without that day use their last day.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var placeModeBinding: Binding<Bool> {
+        Binding(
+            get: { atPlace },
+            set: { on in
+                atPlace = on
+                if on {
+                    task.placeTrigger = original?.placeTrigger
+                        ?? model.state.places.first.map { PlaceTrigger(place: $0.ref) }
+                } else {
+                    task.placeTrigger = nil
+                    if task.startAt >= PlaceTrigger.waitingThreshold {
+                        task.startAt = .now
+                        startNow = isNew
+                    }
+                }
+            }
+        )
+    }
+
+    private var placeSection: some View {
+        Section {
+            Picker("Place", selection: Binding(
+                get: { task.placeTrigger?.place.id },
+                set: { id in
+                    if let id, let place = model.state.place(id) { task.placeTrigger?.place = place.ref }
+                }
+            )) {
+                if let ref = task.placeTrigger?.place, model.state.place(ref.id) == nil {
+                    Text(model.state.placeName(ref)).tag(UUID?.some(ref.id))
+                }
+                ForEach(model.state.places) { Text($0.name).tag(UUID?.some($0.id)) }
+            }
+            Picker("Nag me", selection: Binding(
+                get: { task.placeTrigger?.event ?? .arrive },
+                set: { task.placeTrigger?.event = $0 }
+            )) {
+                Text("When I arrive").tag(PlaceEvent.arrive)
+                Text("When I leave").tag(PlaceEvent.leave)
+            }
+            Toggle("Every time", isOn: Binding(
+                get: { task.placeTrigger?.repeats ?? true },
+                set: { task.placeTrigger?.repeats = $0 }
+            ))
+        } header: {
+            Text("Where")
+        } footer: {
+            Group {
+                if let ref = task.placeTrigger?.place, model.state.resolvedPlace(ref) == nil {
+                    Text("This place was saved on another device, so it won't start on this Mac. Pick one of yours, or link it in Settings.")
+                } else {
+                    Text("The Mac only notices while Nag is running. Your iPhone notices even with Nag closed.")
+                }
+            }
+            .foregroundStyle(.secondary)
+        }
+    }
+
     private var timesSection: some View {
         Section {
+            Picker("When", selection: $useWindow) {
+                Text("At set times").tag(false)
+                Text("During a time window").tag(true)
+            }
+            .pickerStyle(.radioGroup)
+            if useWindow {
+                windowRows
+            } else {
+                setTimeRows
+            }
+        } header: {
+            Text("Times")
+        } footer: {
+            if useWindow {
+                Text(window.summary(calendar: model.calendar))
+                    .foregroundStyle(window.isValid ? Color.secondary : Color.red)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var windowRows: some View {
+        HStack {
+            Text("Days")
+            Spacer()
+            ForEach(1...7, id: \.self) { day in
+                Toggle(model.calendar.veryShortWeekdaySymbols[day - 1], isOn: Binding(
+                    get: { window.weekdays.contains(day) },
+                    set: { on in
+                        if on { window.weekdays.insert(day) } else { window.weekdays.remove(day) }
+                    }
+                ))
+                .toggleStyle(.button)
+                .help(model.calendar.weekdaySymbols[day - 1])
+            }
+        }
+        HStack {
+            Spacer()
+            Button("Weekdays") { window.weekdays = [2, 3, 4, 5, 6] }
+            Button("Every day") { window.weekdays = Set(1...7) }
+            Button("Weekends") { window.weekdays = [1, 7] }
+        }
+        .buttonStyle(.link)
+        .controlSize(.small)
+        DatePicker("From", selection: minuteBinding($window.startMinute), displayedComponents: .hourAndMinute)
+        DatePicker("To", selection: minuteBinding($window.endMinute), displayedComponents: .hourAndMinute)
+        Picker("Every", selection: $window.intervalMinutes) {
+            ForEach(Self.windowIntervals(including: window.intervalMinutes), id: \.self) {
+                Text(NagFormat.minutes($0)).tag($0)
+            }
+        }
+    }
+
+    private static func windowIntervals(including current: Int) -> [Int] {
+        let base = [5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240].filter(NagWindow.intervalRange.contains)
+        return base.contains(current) ? base : (base + [current]).sorted()
+    }
+
+    @ViewBuilder
+    private var listSection: some View {
+        let lists = model.state.lists.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        if !lists.isEmpty || task.listID != nil {
+            Section {
+                HStack {
+                    Picker("List", selection: $task.listID) {
+                        Text("None").tag(UUID?.none)
+                        ForEach(lists) { list in
+                            Text("☑️ \(list.title)  \(list.progressLabel)").tag(UUID?.some(list.id))
+                        }
+                    }
+                    if let listID = task.listID, model.state.list(listID) != nil {
+                        Button("Show list") {
+                            dismiss()
+                            model.openList(listID)
+                        }
+                    }
+                }
+            } footer: {
+                if let list = task.listID.flatMap(model.state.list) {
+                    Text(list.stopNagWhenDone
+                        ? "Notifications show the list's progress. This nag stays quiet while everything on it is done."
+                        : "Notifications show the list's progress and can tick off the next task.")
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var setTimeRows: some View {
+        Group {
             ForEach($task.times) { $time in
                 HStack {
                     DatePicker("Time", selection: minuteBinding($time.minute), displayedComponents: .hourAndMinute)
@@ -503,8 +726,6 @@ struct MacTaskEditor: View {
             if !task.hasValidSchedule {
                 Text("Add at least one time, and pick at least one day for each.").foregroundStyle(.red)
             }
-        } header: {
-            Text("Times")
         }
     }
 
@@ -520,5 +741,46 @@ struct MacTaskEditor: View {
             },
             set: { minute.wrappedValue = minuteOfDay($0) }
         )
+    }
+}
+
+/// A preset as a clickable card that shows when the nag's settings match it.
+private struct MacPresetCard: View {
+    let preset: NagPreset
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Image(systemName: preset.symbol)
+                        .foregroundStyle(.tint)
+                    Spacer()
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                }
+                .accessibilityHidden(true)
+                Text(preset.name)
+                    .font(.headline)
+                Text(preset.summary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 8))
+            .overlay {
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear), lineWidth: 2)
+            }
+            .contentShape(.rect(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+        .help(preset.summary)
+        .accessibilityLabel(preset.name)
+        .accessibilityValue(preset.summary)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

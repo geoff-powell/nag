@@ -89,6 +89,13 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Toggle("Haptics", isOn: settingBinding(\.haptics))
+                        .accessibilityIdentifier("settings.haptics")
+                } footer: {
+                    Text("A tap you can feel when you finish a nag, snooze or unlock. Only on this iPhone.")
+                }
+
+                Section {
                     Stepper(
                         "Emergency unlocks: \(model.state.settings.emergencyUnlocksPerMonth) a month",
                         value: settingBinding(\.emergencyUnlocksPerMonth),
@@ -103,6 +110,11 @@ struct SettingsView: View {
 
                 Section {
                     NavigationLink("Unlock keys") { KeysView() }
+                    NavigationLink("Places") { PlacesView() }
+                    NavigationLink("Tags") { TagsView() }
+                    NavigationLink("Weekly review") { WeeklyReviewView() }
+                } footer: {
+                    Text("Places are optional. Save one to start nags or locks when you arrive or leave. Your completion history for the weekly review syncs with Nag on your Mac through iCloud.")
                 }
 
                 Section {

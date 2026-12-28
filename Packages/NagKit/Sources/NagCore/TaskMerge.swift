@@ -44,7 +44,22 @@ public enum TaskMerge {
         guard a != b else { return a }
         var (newer, older) = a.updatedAt != b.updatedAt
             ? (a.updatedAt > b.updatedAt ? (a, b) : (b, a))
-            : (a.id.uuidString >= b.id.uuidString && a.title >= b.title ? (a, b) : (b, a))
+            : (tieKey(a) >= tieKey(b) ? (a, b) : (b, a))
+        // The link follows the later link change, not the later edit. On a tie, unlinked wins.
+        let aLink = a.listLinkChangedAt ?? Date.distantPast
+        let bLink = b.listLinkChangedAt ?? Date.distantPast
+        let linkSource: NagTask
+        if aLink != bLink {
+            linkSource = aLink > bLink ? a : b
+        } else if a.listID == nil {
+            linkSource = a
+        } else if b.listID == nil {
+            linkSource = b
+        } else {
+            linkSource = newer
+        }
+        newer.listID = linkSource.listID
+        newer.listLinkChangedAt = linkSource.listLinkChangedAt
         if let olderStatus = older.archiveStatus,
            newer.archiveStatus.map({ $0.changedAt < olderStatus.changedAt
                || ($0.changedAt == olderStatus.changedAt && olderStatus.isArchived) }) ?? true {
@@ -68,6 +83,12 @@ public enum TaskMerge {
             newer.completionUndo = undoneCopy.completionUndo
         } else if let olderDone = older.lastCompletedAt,
            olderDone > (newer.lastCompletedAt ?? .distantPast),
+           olderDone > undone,
+           newer.wasRestartedAtPlace(after: olderDone) {
+            // The newer copy started a new occurrence on arriving after that completion. Keep it.
+            newer.lastCompletedAt = olderDone
+        } else if let olderDone = older.lastCompletedAt,
+           olderDone > (newer.lastCompletedAt ?? .distantPast),
            olderDone > undone {
             newer.lastCompletedAt = olderDone
             newer.completedAt = older.completedAt ?? newer.completedAt
@@ -78,11 +99,27 @@ public enum TaskMerge {
             newer.completionUndo = older.completionUndo
         }
         newer.routine = NagRoutine.merge(a.routine, b.routine)
+        // Place triggers merge on their own clock, so a copy saved by a build that drops them never wins.
+        let triggerCopy = (a.placeTriggerChangedAt ?? .distantPast) >= (b.placeTriggerChangedAt ?? .distantPast) ? a : b
+        newer.placeTrigger = triggerCopy.placeTrigger
+        newer.placeTriggerChangedAt = triggerCopy.placeTriggerChangedAt
         return newer
+    }
+
+    private static func tieKey(_ t: NagTask) -> String {
+        [t.id.uuidString, t.title, t.notes, t.listID?.uuidString ?? "", String(t.listLinkChangedAt?.timeIntervalSince1970 ?? 0)]
+            .joined(separator: "\u{1F}")
     }
 
     public static func canonicalOrder(_ a: NagTask, _ b: NagTask) -> Bool {
         (a.createdAt, a.id.uuidString) < (b.createdAt, b.id.uuidString)
+    }
+}
+
+extension NagTask {
+    /// A place nag whose current occurrence started (on arrival or departure) after `date`.
+    func wasRestartedAtPlace(after date: Date) -> Bool {
+        placeTrigger != nil && completedAt == nil && startAt > date && startAt < PlaceTrigger.waitingThreshold
     }
 }
 

@@ -12,6 +12,10 @@ final class NagPanelController {
     private let model: MacModel
     private let panel = FloatingPanel(nonactivating: true)
     private var collapsedAt: Date?
+    /// The nag last marked done from the panel, and the reward its card plays.
+    private var celebration: (taskID: UUID, celebration: Celebration)?
+    private var celebrationCount = 0
+    private let celebrationSeed = UInt64.random(in: .min ... .max)
 
     init(model: MacModel) {
         self.model = model
@@ -28,11 +32,11 @@ final class NagPanelController {
         let focus = state.settings.focusFilter
         let visible = state.tasks
             .filter { task in
-                ((task.isNagging(at: now) || isMidRoutine(task, now: now)) && focus.allows(task.style)) || (task.canUndoCompletion(at: now)
+                ((task.isNagging(at: now) || isMidRoutine(task, now: now)) && state.isDue(task, at: now, calendar: model.calendar) && focus.allows(task.style)) || (task.canUndoCompletion(at: now)
                     && task.completionUndo.map { now.timeIntervalSince($0.completedAtMoment) < NagUndo.toastDuration } == true)
             }
             .sorted { $0.startAt < $1.startAt }
-        let naggingCount = visible.filter { $0.isNagging(at: now) }.count
+        let naggingCount = visible.filter { $0.isNagging(at: now) && state.isDue($0, at: now, calendar: model.calendar) }.count
 
         guard Self.isEnabled, !visible.isEmpty, !state.settings.isQuietHoursActive(at: now, calendar: model.calendar) else {
             panel.orderOut(nil)
@@ -51,7 +55,8 @@ final class NagPanelController {
             now: now,
             collapsed: collapsedAt != nil,
             needsPhoneScan: model.needsPhoneScan,
-            onDone: { [weak self] id in self?.model.complete(id) },
+            celebration: celebration,
+            onDone: { [weak self] id in self?.complete(id) },
             onNextStep: { [weak self] id in self?.model.completeStep(id) },
             onUndo: { [weak self] id in self?.model.undo(id) },
             onStart: { [weak self] id in self?.model.start(id) },
@@ -68,6 +73,15 @@ final class NagPanelController {
     /// always one click away.
     private func isMidRoutine(_ task: NagTask, now: Date) -> Bool {
         task.hasSteps && task.isOutstanding(at: now) && !task.isSnoozed(at: now) && !task.completedStepIDs.isEmpty
+    }
+
+    /// Marks a nag done with a small flourish on its card as it turns into the undo card. The Mac has no
+    /// haptics to play, so only the animation varies.
+    private func complete(_ id: UUID) {
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        celebration = (id, Celebration.make(index: celebrationCount, seed: celebrationSeed, haptics: false, reduceMotion: reduceMotion))
+        celebrationCount += 1
+        model.complete(id)
     }
 
     private func toggleCollapsed() {
@@ -89,6 +103,7 @@ private struct NagPanelView: View {
     let now: Date
     let collapsed: Bool
     let needsPhoneScan: (NagTask) -> Bool
+    let celebration: (taskID: UUID, celebration: Celebration)?
     let onDone: (UUID) -> Void
     let onNextStep: (UUID) -> Void
     let onUndo: (UUID) -> Void
@@ -132,9 +147,15 @@ private struct NagPanelView: View {
             ForEach(tasks.prefix(5)) { task in
                 VStack(alignment: .leading, spacing: Space.s) {
                     VStack(alignment: .leading, spacing: Space.xxs) {
-                        Text(task.title)
-                            .font(.body.weight(.semibold))
-                            .lineLimit(2)
+                        HStack(alignment: .firstTextBaseline, spacing: Space.s) {
+                            if task.canUndoCompletion(at: now) {
+                                CelebrationMark(celebration?.taskID == task.id ? celebration?.celebration : nil)
+                                    .foregroundStyle(.green)
+                            }
+                            Text(task.title)
+                                .font(.body.weight(.semibold))
+                                .lineLimit(2)
+                        }
                         Text(subtitle(for: task))
                             .font(.caption)
                             .foregroundStyle(.secondary)

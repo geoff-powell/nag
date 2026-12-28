@@ -7,6 +7,12 @@
     <Nullable>enable</Nullable>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>Nag</AssemblyName>
+    <!-- Releases pass -p:NagVersion=1.0.1 -p:NagBuild=4001234. A local build has no build number and never updates itself. -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(NagBuild)' != '' And '$(NagVersion)' != ''">
+    <Version>$(NagVersion)</Version>
+    <InformationalVersion>$(NagVersion)+$(NagBuild)</InformationalVersion>
   </PropertyGroup>
   <ItemGroup><ProjectReference Include="../Nag.Core/Nag.Core.csproj" /></ItemGroup>
 </Project>
