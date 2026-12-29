@@ -98,6 +98,7 @@ public enum TaskMerge {
             newer.startedAt = older.startedAt
             newer.completionUndo = older.completionUndo
         }
+        newer.routine = NagRoutine.merge(a.routine, b.routine)
         // Place triggers merge on their own clock, so a copy saved by a build that drops them never wins.
         let triggerCopy = (a.placeTriggerChangedAt ?? .distantPast) >= (b.placeTriggerChangedAt ?? .distantPast) ? a : b
         newer.placeTrigger = triggerCopy.placeTrigger
@@ -143,5 +144,6 @@ extension NagState {
     public mutating func deleteTask(_ id: UUID, at now: Date) {
         tasks.removeAll { $0.id == id }
         deletedTasks[id.uuidString] = now
+        wording[id.uuidString] = nil
     }
 }

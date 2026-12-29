@@ -125,7 +125,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             if let profileID {
                 router.showUnlock(profileID)
             } else if let taskID {
-                if let listID = model.state.task(taskID)?.listID, model.state.list(listID) != nil {
+                // Tapping a routine's nag opens it on the current step.
+                if let task = model.state.task(taskID), task.hasSteps, task.canComplete(at: .now, calendar: model.calendar) {
+                    router.showRoutine(taskID)
+                } else if let listID = model.state.task(taskID)?.listID, model.state.list(listID) != nil {
                     router.showList(listID)
                 } else {
                     router.showTask(taskID)

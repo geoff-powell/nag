@@ -275,6 +275,9 @@ public struct NagTask: Codable, Hashable, Identifiable, Sendable {
     public var externalID: String?
     /// Opens the item the nag came from: a note, an event, a Muse board.
     public var link: URL?
+    /// Ordered steps, for routines shown one step at a time. Local state keeps it here; iCloud keeps it
+    /// under a separate key (see `RoutineSidecar`).
+    public var routine: NagRoutine?
     /// Starts the nag when you arrive at or leave a saved place instead of at a time. While it waits,
     /// `startAt` is `PlaceTrigger.waitingStart`, so builds that don't know about places never nag.
     public var placeTrigger: PlaceTrigger?
@@ -303,6 +306,7 @@ public struct NagTask: Codable, Hashable, Identifiable, Sendable {
         source: String? = nil,
         externalID: String? = nil,
         link: URL? = nil,
+        steps: [RoutineStep] = [],
         placeTrigger: PlaceTrigger? = nil,
         listID: UUID? = nil,
         window: NagWindow? = nil,
@@ -330,6 +334,7 @@ public struct NagTask: Codable, Hashable, Identifiable, Sendable {
         self.source = source
         self.externalID = externalID
         self.link = link
+        self.routine = steps.isEmpty ? nil : NagRoutine(steps: steps, updatedAt: now)
         self.placeTrigger = placeTrigger
         self.placeTriggerChangedAt = placeTrigger == nil ? nil : now
         self.listID = listID
@@ -342,8 +347,11 @@ public struct NagTask: Codable, Hashable, Identifiable, Sendable {
         case completionUndo, undoneCompletionAt, archiveStatus
         case source, externalID, link, listID, listLinkChangedAt, window
         case placeTrigger, placeTriggerChangedAt
+        case routine
     }
 
+    /// `times`, `source`, `externalID`, `link` and `routine` are optional so nags saved by older versions
+    /// still load.
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
@@ -374,6 +382,7 @@ public struct NagTask: Codable, Hashable, Identifiable, Sendable {
         source = try c.decodeIfPresent(String.self, forKey: .source)
         externalID = try c.decodeIfPresent(String.self, forKey: .externalID)
         link = try c.decodeIfPresent(URL.self, forKey: .link)
+        routine = try? c.decodeIfPresent(NagRoutine.self, forKey: .routine)
         // Lenient: a trigger from a newer build that this one can't read is treated as no trigger.
         placeTrigger = try? c.decodeIfPresent(PlaceTrigger.self, forKey: .placeTrigger)
         placeTriggerChangedAt = try? c.decodeIfPresent(Date.self, forKey: .placeTriggerChangedAt)
@@ -409,6 +418,7 @@ public struct NagTask: Codable, Hashable, Identifiable, Sendable {
         try c.encodeIfPresent(source, forKey: .source)
         try c.encodeIfPresent(externalID, forKey: .externalID)
         try c.encodeIfPresent(link, forKey: .link)
+        try c.encodeIfPresent(routine, forKey: .routine)
         try c.encodeIfPresent(placeTrigger, forKey: .placeTrigger)
         try c.encodeIfPresent(placeTriggerChangedAt, forKey: .placeTriggerChangedAt)
         try c.encodeIfPresent(listID, forKey: .listID)
@@ -645,6 +655,9 @@ public struct AppSettings: Codable, Hashable, Sendable {
     public var liveActivitiesEnabled: Bool
     /// Active Focus filter on this device.
     public var focusFilter: FocusFilter
+    /// Offer on-device Apple Intelligence help: first steps, steps, quick add and varied wording. Off
+    /// until the user turns it on, and ignored where the model isn't available.
+    public var useAppleIntelligence: Bool
     /// Haptics when finishing a nag, snoozing or unlocking. Per device: some people find them too much on
     /// one device but not another, so this never syncs.
     public var haptics: Bool
@@ -660,7 +673,8 @@ public struct AppSettings: Codable, Hashable, Sendable {
         deviceHandoff: Bool = true,
         liveActivitiesEnabled: Bool = true,
         focusFilter: FocusFilter = FocusFilter(),
-        haptics: Bool = true
+        haptics: Bool = true,
+        useAppleIntelligence: Bool = false
     ) {
         self.quietHours = quietHours
         self.quietHoursUpdatedAt = quietHoursUpdatedAt
@@ -672,12 +686,14 @@ public struct AppSettings: Codable, Hashable, Sendable {
         self.deviceHandoff = deviceHandoff
         self.liveActivitiesEnabled = liveActivitiesEnabled
         self.focusFilter = focusFilter
+        self.useAppleIntelligence = useAppleIntelligence
         self.haptics = haptics
     }
 
     private enum CodingKeys: String, CodingKey {
         case quietHours, quietHoursUpdatedAt, nagTone, emergencyUnlocksPerMonth, emergencyUnlocksUsed, hasOnboarded, screenTimeApproved, haptics
         case deviceHandoff, liveActivitiesEnabled, focusFilter
+        case useAppleIntelligence
     }
 
     public init(from decoder: any Decoder) throws {
@@ -692,6 +708,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         deviceHandoff = try c.decodeIfPresent(Bool.self, forKey: .deviceHandoff) ?? true
         liveActivitiesEnabled = try c.decodeIfPresent(Bool.self, forKey: .liveActivitiesEnabled) ?? false
         focusFilter = try c.decodeIfPresent(FocusFilter.self, forKey: .focusFilter) ?? FocusFilter()
+        useAppleIntelligence = try c.decodeIfPresent(Bool.self, forKey: .useAppleIntelligence) ?? false
         haptics = try c.decodeIfPresent(Bool.self, forKey: .haptics) ?? true
     }
 
@@ -715,6 +732,8 @@ public struct NagState: Codable, Hashable, Sendable {
     /// The latest heartbeats from iCloud, copied here so the DeviceActivity monitor (which can't read
     /// iCloud) plans with them too.
     public var devices: [DeviceHeartbeat]
+    /// Notification lines written on this device, by nag ID. Never synced.
+    public var wording: [String: NagWording]
     /// Accountability buddy settings. Local to this device; the shared-item set also syncs on its own key.
     public var buddy: BuddySettings
     /// Saved places. Stay on this device: they're never synced.
@@ -736,6 +755,7 @@ public struct NagState: Codable, Hashable, Sendable {
         settings: AppSettings = AppSettings(),
         deletedTasks: [String: Date] = [:],
         devices: [DeviceHeartbeat] = [],
+        wording: [String: NagWording] = [:],
         buddy: BuddySettings = BuddySettings(),
         places: [SavedPlace] = [],
         placePresence: [String: PlacePresence] = [:],
@@ -751,6 +771,7 @@ public struct NagState: Codable, Hashable, Sendable {
         self.settings = settings
         self.deletedTasks = deletedTasks
         self.devices = devices
+        self.wording = wording
         self.buddy = buddy
         self.places = places
         self.placePresence = placePresence
@@ -762,7 +783,7 @@ public struct NagState: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case tasks, profiles, keys, settings, deletedTasks, devices, places, placePresence, placeLinks
+        case tasks, profiles, keys, settings, deletedTasks, devices, wording, places, placePresence, placeLinks
         case lists, tags, deletedLists, deletedTags, buddy
     }
 
@@ -774,6 +795,7 @@ public struct NagState: Codable, Hashable, Sendable {
         settings = try c.decodeIfPresent(AppSettings.self, forKey: .settings) ?? AppSettings()
         deletedTasks = try c.decodeIfPresent([String: Date].self, forKey: .deletedTasks) ?? [:]
         devices = (try? c.decodeIfPresent([DeviceHeartbeat].self, forKey: .devices)) ?? []
+        wording = (try? c.decodeIfPresent([String: NagWording].self, forKey: .wording)) ?? [:]
         buddy = (try? c.decodeIfPresent(BuddySettings.self, forKey: .buddy)) ?? BuddySettings()
         places = (try? c.decodeIfPresent([SavedPlace].self, forKey: .places)) ?? []
         placePresence = (try? c.decodeIfPresent([String: PlacePresence].self, forKey: .placePresence)) ?? [:]

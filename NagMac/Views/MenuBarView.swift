@@ -5,6 +5,7 @@ struct MenuBarView: View {
     @Environment(MacModel.self) private var model
     @Environment(AppUpdater.self) private var updater
     @State private var quickTitle = ""
+    @State private var readingQuickAdd = false
     @State private var undo: (taskID: UUID, deadline: Date)?
     @State private var mode = Mode.nags
 
@@ -62,14 +63,38 @@ struct MenuBarView: View {
         .animation(.snappy(duration: 0.38), value: undo?.deadline)
     }
 
+    private func readQuickAdd() {
+        let text = quickTitle
+        readingQuickAdd = true
+        Task {
+            await model.quickAddWithAssistant(text)
+            quickTitle = ""
+            readingQuickAdd = false
+        }
+    }
+
     @ViewBuilder
     private func nagsContent(groups: MacNagGroups, now: Date) -> some View {
-        TextField("Add a nag and press Return", text: $quickTitle)
-            .textFieldStyle(.roundedBorder)
-            .onSubmit {
-                model.quickAdd(quickTitle)
-                quickTitle = ""
+        HStack(spacing: Space.s) {
+            TextField("Add a nag and press Return", text: $quickTitle)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit {
+                    model.quickAdd(quickTitle)
+                    quickTitle = ""
+                }
+            if model.assistantEnabled {
+                if readingQuickAdd {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Button("Read with Apple Intelligence", systemImage: "sparkles", action: readQuickAdd)
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .keyboardShortcut(.return, modifiers: .command)
+                        .disabled(quickTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .help("Read the time and repeat from what you typed, like “dentist thu 3pm”, then check it in the editor (⌘Return)")
+                }
             }
+        }
 
         if groups.now.isEmpty {
             Label("Nothing due. Nice.", systemImage: "checkmark.seal")
@@ -142,7 +167,6 @@ struct MenuBarView: View {
             }
         }
     }
-
     private func showUndo(for taskID: UUID) {
         let deadline = Date.now.addingTimeInterval(NagUndo.toastDuration)
         undo = (taskID, deadline)
@@ -197,6 +221,11 @@ private struct MenuNagRow: View {
     }
 
     private var status: String {
+        let step = task.currentStep.flatMap { step in task.stepLabel.map { "\($0): \(step.title) · " } } ?? ""
+        return step + baseStatus
+    }
+
+    private var baseStatus: String {
         if task.isSnoozed(at: now) {
             return "Snoozed until \(task.snoozedUntil?.formatted(date: .omitted, time: .shortened) ?? "")"
         }
