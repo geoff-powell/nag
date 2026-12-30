@@ -34,6 +34,7 @@ final class AppUpdater {
     /// Set by the app: whether Nag can quit and relaunch right now.
     @ObservationIgnored var canRelaunch: () -> Bool = { true }
 
+    let version: String
     @ObservationIgnored private var controller: SPUStandardUpdaterController?
     @ObservationIgnored private var delegate: Delegate?
     @ObservationIgnored private var installNow: (() -> Void)?
@@ -42,8 +43,8 @@ final class AppUpdater {
     var canCheck: Bool { controller?.updater.canCheckForUpdates ?? false }
     var isReady: Bool { if case .ready = phase { true } else { false } }
 
-    var version: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
+    init(version: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0") {
+        self.version = version
     }
 
     /// Starts Sparkle's schedule. Does nothing in debug builds, so running from Xcode never replaces itself.
