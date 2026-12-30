@@ -12,6 +12,9 @@ struct NagListView: View {
     @State private var quickText = ""
     @State private var readingQuickAdd = false
     @State private var showingReview = false
+    @State private var showingPaste = false
+    /// A nag pasted from an AI reply, opened in the editor once the paste sheet has closed.
+    @State private var pastedDraft: NagDraft?
 
     var body: some View {
         NavigationStack {
@@ -26,8 +29,17 @@ struct NagListView: View {
                     Button("Weekly review", systemImage: "chart.bar.xaxis") { showingReview = true }
                 }
                 ToolbarItem(placement: .primaryAction) {
+                    Button("Paste from AI", systemImage: "doc.on.clipboard") { showingPaste = true }
+                }
+                ToolbarItem(placement: .primaryAction) {
                     Button("New nag", systemImage: "plus") { editor = .new }
                 }
+            }
+            .sheet(isPresented: $showingPaste, onDismiss: {
+                if let pastedDraft { editor = .draft(pastedDraft) }
+                pastedDraft = nil
+            }) {
+                PasteFromAIView { pastedDraft = $0 }
             }
             .sheet(item: $editor) { item in
                 switch item {

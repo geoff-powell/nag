@@ -453,7 +453,27 @@ Everything runs on device; nothing is sent to a server. The model's output is ch
 (`AssistantOutput`, `QuickAddFields`) before it reaches a nag: lengths and step counts are capped,
 blanks and repeats are dropped, and quick-add dates are worked out by Nag rather than the model.
 
-## AI assistants (MCP)
+## AI assistants
+
+### Paste from AI (iPhone)
+
+ChatGPT, Claude and other assistant apps on the iPhone can't reach Nag directly, so Nag reads their
+replies instead. Tap the clipboard button above the nag list, then **Copy instructions for your AI** and
+paste them into ChatGPT's custom instructions, a Claude project or a custom GPT. After that, ask the
+assistant to "nag me about" something, copy its reply, and tap **Paste** in Nag.
+
+Nag reads `nag://add` links and JSON that uses `create_nag`'s argument names (below): one nag, a list,
+or `{"nags": [...]}`, bare or in a code block, with any other text around it.
+
+```json
+{"nags": [{"title": "Call the dentist", "start": "2026-01-15T09:00", "source": "ChatGPT", "external_id": "dentist"}]}
+```
+
+One nag opens in the editor. Several are listed to check, and none are added until you tap **Add**. An
+item with the same `source` and `external_id` as an existing nag updates it. The parsing lives in
+NagCore (`PastedNags`) and is unit tested.
+
+### MCP
 
 The Mac app is also a [Model Context Protocol](https://modelcontextprotocol.io) server. It offers four
 tools:
