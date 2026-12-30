@@ -104,6 +104,7 @@ final class AppModel {
             // Re-register each launch so CloudKit's change pushes keep arriving.
             UIApplication.shared.registerForRemoteNotifications()
         }
+        NagShortcuts.updateAppShortcutParameters()
         startPlaceMonitor()
         sync()
     }
@@ -154,13 +155,23 @@ final class AppModel {
     }
 
     func reload() {
+        let previousListTitles = state.lists.map(\.title)
         state = store.load()
         buddy?.stateChanged(state)
+        refreshShortcutsIfListTitlesChanged(from: previousListTitles)
+    }
+
+    /// Siri phrases such as "Add to my packing list" name lists, so they need the current titles.
+    private func refreshShortcutsIfListTitlesChanged(from previousTitles: [String]) {
+        if state.lists.map(\.title) != previousTitles {
+            NagShortcuts.updateAppShortcutParameters()
+        }
     }
 
     /// Applies a change to the stored state, then syncs everything that depends on it.
     func update(_ change: (inout NagState) -> Void) {
         let previousQuietHours = state.settings.syncedQuietHours
+        let previousListTitles = state.lists.map(\.title)
         let previousShared = state.buddy.shared
         state = store.update { state in
             change(&state)
@@ -175,6 +186,7 @@ final class AppModel {
             buddySharedSync?.reconcile()
         }
         buddy?.stateChanged(state)
+        refreshShortcutsIfListTitlesChanged(from: previousListTitles)
         sync()
     }
 
