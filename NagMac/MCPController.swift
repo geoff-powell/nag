@@ -5,8 +5,9 @@ import Observation
 import SystemConfiguration
 
 /// Nag's MCP server over HTTP, for AI assistants that can't launch Nag themselves: other machines, or
-/// clients that only speak HTTP. Off until switched on in Settings. The settings and token live in this
-/// Mac's user defaults; they don't sync.
+/// clients that only speak HTTP, including Claude and ChatGPT connectors through an HTTPS tunnel. Off until
+/// switched on in Settings. The settings, token and connected apps live in this Mac's user defaults; they
+/// don't sync.
 @MainActor
 @Observable
 final class MCPController {
@@ -24,9 +25,14 @@ final class MCPController {
     private(set) var allowsNetwork: Bool
     private(set) var port: Int
     private(set) var token: String
+    /// Where connectors reach this Mac, such as an HTTPS tunnel's address. Empty when not set.
+    private(set) var publicURL: String
     private(set) var status: Status = .off
+    /// Apps that signed in with OAuth, most recently used first.
+    private(set) var connectedApps: [MCPOAuth.Grant] = []
 
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let oauth: MCPOAuth
     @ObservationIgnored private var server: MCPHTTPServer?
 
     private enum Key {
@@ -34,6 +40,8 @@ final class MCPController {
         static let allowsNetwork = "mcp.http.allowsNetwork"
         static let port = "mcp.http.port"
         static let token = "mcp.http.token"
+        static let publicURL = "mcp.http.publicURL"
+        static let oauth = "mcp.oauth.state"
     }
 
     init(defaults: UserDefaults = .standard) {
@@ -42,11 +50,17 @@ final class MCPController {
         allowsNetwork = defaults.bool(forKey: Key.allowsNetwork)
         let savedPort = defaults.integer(forKey: Key.port)
         port = Self.portRange.contains(savedPort) ? savedPort : Self.defaultPort
+        publicURL = defaults.string(forKey: Key.publicURL) ?? ""
+        oauth = MCPOAuth(store: DefaultsOAuthStore(defaults: defaults, key: Key.oauth))
         if let saved = defaults.string(forKey: Key.token), !saved.isEmpty {
             token = saved
         } else {
             token = MCPHTTPHandler.newToken()
             defaults.set(token, forKey: Key.token)
+        }
+        connectedApps = oauth.grants
+        oauth.setOnChange { [weak self] in
+            Task { @MainActor in self?.refreshConnectedApps() }
         }
     }
 
@@ -74,7 +88,15 @@ final class MCPController {
         restart()
     }
 
-    /// Replaces the token. Clients using the old one stop working.
+    func setPublicURL(_ url: String) {
+        let url = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard url != publicURL else { return }
+        publicURL = url
+        defaults.set(url, forKey: Key.publicURL)
+        restart()
+    }
+
+    /// Replaces the token. Clients using the old one stop working; apps connected with OAuth stay connected.
     func regenerateToken() {
         token = MCPHTTPHandler.newToken()
         defaults.set(token, forKey: Key.token)
@@ -89,7 +111,12 @@ final class MCPController {
             return
         }
         let tools = NagTools(store: .shared)
-        let handler = MCPHTTPHandler(server: MCPServer(tools: tools, version: MCPCommand.version), token: token)
+        let handler = MCPHTTPHandler(
+            server: MCPServer(tools: tools, version: MCPCommand.version),
+            token: token,
+            oauth: oauth,
+            publicURL: publicURL
+        )
         let server = MCPHTTPServer(handler: handler, port: UInt16(port), scope: allowsNetwork ? .network : .thisMac)
         self.server = server
         status = .starting
@@ -107,7 +134,31 @@ final class MCPController {
         }
     }
 
+    // MARK: - Connected apps
+
+    func disconnect(_ app: MCPOAuth.Grant) {
+        oauth.revoke(grantID: app.id)
+        refreshConnectedApps()
+    }
+
+    func disconnectAll() {
+        oauth.revokeAll()
+        refreshConnectedApps()
+    }
+
+    private func refreshConnectedApps() {
+        let apps = oauth.grants
+        if apps != connectedApps { connectedApps = apps }
+    }
+
     // MARK: - Connection details
+
+    /// What to add as a custom connector in Claude or ChatGPT, or `nil` without a public URL.
+    var connectorURL: String? {
+        var base = publicURL
+        while base.hasSuffix("/") { base.removeLast() }
+        return base.isEmpty ? nil : base + MCPHTTPHandler.path
+    }
 
     /// Where clients connect.
     var endpoint: String {
@@ -138,5 +189,25 @@ final class MCPController {
 
     var claudeCodeHTTPCommand: String {
         "claude mcp add --scope user --transport http nag \(endpoint) --header \"Authorization: Bearer \(token)\""
+    }
+}
+
+/// Keeps OAuth clients and grants in user defaults as JSON. Only hashes of tokens are stored.
+private final class DefaultsOAuthStore: MCPOAuthStore, @unchecked Sendable {
+    private let defaults: UserDefaults
+    private let key: String
+
+    init(defaults: UserDefaults, key: String) {
+        self.defaults = defaults
+        self.key = key
+    }
+
+    func load() -> MCPOAuth.State? {
+        defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(MCPOAuth.State.self, from: $0) }
+    }
+
+    func save(_ state: MCPOAuth.State) {
+        guard let data = try? JSONEncoder().encode(state) else { return }
+        defaults.set(data, forKey: key)
     }
 }

@@ -6,13 +6,16 @@ public struct HTTPRequest: Sendable, Hashable {
     public var method: String
     /// The path without its query string.
     public var path: String
+    /// The query string's parameters, decoded. A repeated name keeps its last value.
+    public var query: [String: String]
     /// Header names are lowercased.
     public var headers: [String: String]
     public var body: Data
 
-    public init(method: String, path: String, headers: [String: String] = [:], body: Data = Data()) {
+    public init(method: String, path: String, query: [String: String] = [:], headers: [String: String] = [:], body: Data = Data()) {
         self.method = method
         self.path = path
+        self.query = query
         self.headers = Dictionary(headers.map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: { _, last in last })
         self.body = body
     }
@@ -62,10 +65,32 @@ public struct HTTPRequest: Sendable, Hashable {
         let body = Data(buffer[bodyStart..<buffer.index(bodyStart, offsetBy: length)])
 
         let target = String(requestLine[1])
-        let path = target.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? target
-        var request = HTTPRequest(method: String(requestLine[0]).uppercased(), path: path, body: body)
+        let parts = target.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
+        let path = parts.first.map(String.init) ?? target
+        let query = parts.count > 1 ? formDecode(String(parts[1])) : [:]
+        var request = HTTPRequest(method: String(requestLine[0]).uppercased(), path: path, query: query, body: body)
         request.headers = headers
         return .complete(request)
+    }
+
+    /// Decodes `application/x-www-form-urlencoded` text, which is also how query strings are written.
+    public static func formDecode(_ text: String) -> [String: String] {
+        var fields: [String: String] = [:]
+        for pair in text.split(separator: "&") {
+            let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            func decode(_ part: Substring) -> String? {
+                String(part).replacingOccurrences(of: "+", with: " ").removingPercentEncoding
+            }
+            guard let name = decode(parts[0]), !name.isEmpty else { continue }
+            fields[name] = parts.count > 1 ? decode(parts[1]) ?? "" : ""
+        }
+        return fields
+    }
+
+    /// Encodes a value for a query string or form body, leaving only unreserved characters as they are.
+    public static func formEncode(_ value: String) -> String {
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
     }
 }
 
@@ -86,6 +111,14 @@ public struct HTTPResponse: Sendable, Hashable {
         return HTTPResponse(status: status, headers: headers, body: Data((message + "\n").utf8))
     }
 
+    /// A JSON body that mustn't be cached, as OAuth responses carrying tokens require.
+    static func json(_ status: Int, _ value: JSONValue, headers: [String: String] = [:]) -> HTTPResponse {
+        var headers = headers
+        headers["Content-Type"] = "application/json"
+        headers["Cache-Control"] = "no-store"
+        return HTTPResponse(status: status, headers: headers, body: value.encoded())
+    }
+
     public func serialized() -> Data {
         var head = "HTTP/1.1 \(status) \(Self.reason(status))\r\n"
         var headers = headers
@@ -101,7 +134,9 @@ public struct HTTPResponse: Sendable, Hashable {
     static func reason(_ status: Int) -> String {
         switch status {
         case 200: "OK"
+        case 201: "Created"
         case 202: "Accepted"
+        case 302: "Found"
         case 400: "Bad Request"
         case 401: "Unauthorized"
         case 403: "Forbidden"
@@ -110,6 +145,7 @@ public struct HTTPResponse: Sendable, Hashable {
         case 408: "Request Timeout"
         case 411: "Length Required"
         case 413: "Content Too Large"
+        case 429: "Too Many Requests"
         case 431: "Request Header Fields Too Large"
         default: "Error"
         }

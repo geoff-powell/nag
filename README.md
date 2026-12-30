@@ -507,9 +507,22 @@ For Claude Code:
 claude mcp add --scope user --transport http nag http://127.0.0.1:4747/mcp --header "Authorization: Bearer <token>"
 ```
 
-The server speaks plain HTTP. On a network you don't trust, or to reach it from the internet (such as a
-claude.ai connector), put it behind an HTTPS tunnel. Clients that only support OAuth can't use the bearer
-token.
+The server speaks plain HTTP. On a network you don't trust, or to reach it from the internet, put it
+behind an HTTPS tunnel.
+
+**Claude and ChatGPT connectors, including on iPhone.** Connectors run in the assistant's cloud, so they
+also work in the Claude and ChatGPT iPhone apps, while this Mac is on and Nag is running. Turn on *Serve
+over HTTP*, then reach it over HTTPS with a tunnel such as `cloudflared tunnel --url http://localhost:4747`
+or Tailscale Funnel. Paste the tunnel's https address into *Public URL* and copy the *Connector URL*
+(`https://…/mcp`). In Claude, add it under Settings › Connectors › Add custom connector; in ChatGPT, turn on
+developer mode and create a connector with that URL. When the connector signs in, a Nag page opens: enter
+the token from Settings as the connection code and choose Allow. After five wrong codes in 15 minutes,
+sign-in is refused until the window passes.
+
+Nag implements the OAuth parts of MCP's authorization spec itself (`MCPOAuth`): dynamic client
+registration, PKCE (S256), 24-hour access tokens and rotating refresh tokens, stored as SHA-256 hashes in
+this Mac's user defaults. Connected apps are listed in Settings, where each can be disconnected. Making a
+new token doesn't disconnect them.
 
 ## Honest limits
 

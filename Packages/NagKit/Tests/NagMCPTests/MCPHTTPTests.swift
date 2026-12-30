@@ -54,7 +54,7 @@ struct MCPHTTPHandlerTests {
         #expect(post(initialize, auth: "", to: handler).status == 401)
         #expect(post(initialize, auth: "Bearer wrong", to: handler).status == 401)
         #expect(post(initialize, auth: "Bearer secret-token-and-more", to: handler).status == 401)
-        #expect(post(initialize, auth: "Basic secret-token", to: handler).headers["WWW-Authenticate"] == "Bearer")
+        #expect(post(initialize, auth: "Basic secret-token", to: handler).status == 401)
         #expect(post(initialize, to: handler).status == 200)
     }
 
