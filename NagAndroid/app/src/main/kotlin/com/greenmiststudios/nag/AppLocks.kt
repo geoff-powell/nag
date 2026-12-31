@@ -23,6 +23,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.greenmiststudios.nag.core.AppLock
+import com.greenmiststudios.nag.core.LockApp
+import com.greenmiststudios.nag.core.canChangeLock
+import com.greenmiststudios.nag.core.lockableApps
+import com.greenmiststudios.nag.core.withSelection
 
 class NagDeviceAdmin : DeviceAdminReceiver()
 
@@ -44,18 +48,14 @@ internal class ManagedAppLock(private val context: Context) {
     fun availableApps(): List<LockApp> {
         val manager = context.packageManager
         val settings = Intent(Settings.ACTION_SETTINGS).resolveActivity(manager)?.packageName
-        return manager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
-            .filterNot { it.activityInfo.packageName in setOf(context.packageName, settings) }
-            .distinctBy { it.activityInfo.packageName }
+        val launchable = manager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
             .map { LockApp(it.activityInfo.packageName, it.loadLabel(manager).toString()) }
-            .sortedBy { it.label.lowercase() }
+        return lockableApps(launchable, setOf(context.packageName, settings))
     }
 
     fun engage(): Set<String> {
         check(managed) { "Nag needs managed-device or managed-profile access" }
-        val available = availableApps().map { it.packageName }.toSet()
-        val candidates = selection.intersect(available).filterNot { isSuspended(it) }.toSet()
-        return lock().engage(candidates) + (selection - candidates)
+        return lock().engage(selection, availableApps().map { it.packageName }.toSet(), ::isSuspended)
     }
 
     fun release(): Set<String> {
@@ -79,14 +79,12 @@ internal class ManagedAppLock(private val context: Context) {
     }
 }
 
-internal data class LockApp(val packageName: String, val label: String)
-
 internal class AppLockSelection(initial: Set<String>) {
     var selected by mutableStateOf(initial)
         private set
 
     fun update(packageName: String, checked: Boolean): Set<String> {
-        selected = if (checked) selected + packageName else selected - packageName
+        selected = selected.withSelection(packageName, checked)
         return selected
     }
 }
@@ -129,7 +127,7 @@ internal fun AppLocksContent(managed: Boolean, apps: List<LockApp>, selection: S
                         else -> "Choose apps to pause in this Android profile."
                     })
                     Button(onClick = onChangeLock,
-                        enabled = managed && (recorded.isNotEmpty() || apps.any { it.packageName in selection })) {
+                        enabled = canChangeLock(managed, recorded, apps, selection)) {
                         Text(if (recorded.isEmpty()) "Turn on lock" else "Turn off lock")
                     }
                     message?.let { Text(it, color = MaterialTheme.colorScheme.error) }

@@ -8,48 +8,48 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.greenmiststudios.nag.core.DayMask
 import com.greenmiststudios.nag.core.Escalation
 import com.greenmiststudios.nag.core.ListTag
 import com.greenmiststudios.nag.core.Nag
+import com.greenmiststudios.nag.core.NagLimits
 import com.greenmiststudios.nag.core.NagWindow
 import com.greenmiststudios.nag.core.QuietHours
 import com.greenmiststudios.nag.core.Repeat
-import com.greenmiststudios.nag.core.Schedule
-import com.greenmiststudios.nag.core.Slot
 import com.greenmiststudios.nag.core.TaskList
 import com.greenmiststudios.nag.core.clockText
-import java.time.Instant
-import java.time.ZoneOffset
-import java.time.ZoneId
+import com.greenmiststudios.nag.core.edited
+import com.greenmiststudios.nag.core.localTime
+import com.greenmiststudios.nag.core.minuteOfDay
+import com.greenmiststudios.nag.core.number
+import com.greenmiststudios.nag.core.slot
+import com.greenmiststudios.nag.core.timeText
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.atStartOfDayIn
+import kotlinx.datetime.atTime
+import kotlinx.datetime.toInstant
+import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Instant
 
-// Save each custom time as one integer with a seven-bit weekday mask.
-private const val DAY_MASK_SIZE = 1 shl 7
 private val everyDay = (1..7).toSet()
 private val WINDOW_INTERVALS = listOf(5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240)
-
-private fun dayMask(days: Set<Int>) = days.sumOf { 1 shl (it - 1) }
-private fun slotDays(value: Int) = (1..7).filter { value and (1 shl (it - 1)) != 0 }.toSet()
-
-internal fun daysText(days: Set<Int>): String =
-    days.sorted().joinToString(",") { listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")[it - 1] }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun NagEditor(nag: Nag, onDismiss: () -> Unit, clock: () -> Long = System::currentTimeMillis,
-    zone: ZoneId = ZoneId.systemDefault(), list: TaskList? = null, onOpenList: () -> Unit = {}, onSave: (Nag) -> Unit) {
+    zone: TimeZone = TimeZone.currentSystemDefault(), list: TaskList? = null, onOpenList: () -> Unit = {},
+    onSave: (Nag) -> Unit) {
     val schedule = nag.schedule
     var title by rememberSaveable { mutableStateOf(nag.title) }
     var notes by rememberSaveable { mutableStateOf(nag.notes) }
     var startsAt by rememberSaveable { mutableStateOf<Long?>(if (nag.revision == 0L) null else schedule.anchor) }
     var pickDate by rememberSaveable { mutableStateOf(false) }
     var pickTime by rememberSaveable { mutableStateOf(false) }
-    val local = Instant.ofEpochMilli(startsAt ?: clock()).atZone(zone)
+    val local = Instant.fromEpochMilliseconds(startsAt ?: clock()).toLocalDateTime(zone)
     var repeat by rememberSaveable { mutableStateOf(schedule.repeat) }
     var intervalDays by rememberSaveable { mutableStateOf(schedule.intervalDays.toString()) }
     var monthDay by rememberSaveable { mutableStateOf(if (nag.revision == 0L) "" else schedule.monthDay.toString()) }
-    var timeValues by rememberSaveable {
-        mutableStateOf(ArrayList(schedule.slots.map { slot -> slot.minute * DAY_MASK_SIZE + dayMask(slot.days) }))
-    }
+    var timeValues by rememberSaveable { mutableStateOf(ArrayList(schedule.slots.map(DayMask::slot))) }
     var editingSlot by rememberSaveable { mutableIntStateOf(-1) }
     fun updateSlot(index: Int, value: Int) {
         timeValues = ArrayList(timeValues).apply { this[index] = value }
@@ -60,12 +60,12 @@ internal fun NagEditor(nag: Nag, onDismiss: () -> Unit, clock: () -> Long = Syst
     var limit by rememberSaveable { mutableStateOf(nag.snoozeLimit?.toString().orEmpty()) }
     var work by rememberSaveable { mutableStateOf(nag.workMinutes.toString()) }
     var windowed by rememberSaveable { mutableStateOf(nag.window != null) }
-    var windowDays by rememberSaveable { mutableIntStateOf(dayMask(nag.window?.weekdays ?: (1..5).toSet())) }
+    var windowDays by rememberSaveable { mutableIntStateOf(DayMask.of(nag.window?.weekdays ?: (1..5).toSet())) }
     var windowStart by rememberSaveable { mutableIntStateOf(nag.window?.startMinute ?: (9 * 60 + 30)) }
     var windowEnd by rememberSaveable { mutableIntStateOf(nag.window?.endMinute ?: (17 * 60)) }
     var windowEvery by rememberSaveable { mutableIntStateOf(nag.window?.intervalMinutes ?: 30) }
     var editingWindow by rememberSaveable { mutableIntStateOf(0) }
-    val window = NagWindow(windowStart, windowEnd, slotDays(windowDays), windowEvery)
+    val window = NagWindow(windowStart, windowEnd, DayMask.days(windowDays), windowEvery)
     val useWindow = repeat == Repeat.Custom && windowed
     val is24Hour = android.text.format.DateFormat.is24HourFormat(androidx.compose.ui.platform.LocalContext.current)
     var error by rememberSaveable { mutableStateOf<String?>(null) }
@@ -86,7 +86,7 @@ internal fun NagEditor(nag: Nag, onDismiss: () -> Unit, clock: () -> Long = Syst
                 }
                 Choice("Repeat", repeat, Repeat.entries, { choice ->
                     if (choice == Repeat.Custom && timeValues.isEmpty()) {
-                        timeValues = arrayListOf((local.hour * 60 + local.minute) * DAY_MASK_SIZE + dayMask(everyDay))
+                        timeValues = arrayListOf(DayMask.slot(local.hour * 60 + local.minute, everyDay))
                     }
                     repeat = choice
                 }) {
@@ -103,7 +103,7 @@ internal fun NagEditor(nag: Nag, onDismiss: () -> Unit, clock: () -> Long = Syst
                     }
                 }
                 if (useWindow) {
-                    val days = slotDays(windowDays)
+                    val days = DayMask.days(windowDays)
                     (1..7).chunked(4).forEach { row ->
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             row.forEach { day ->
@@ -114,7 +114,7 @@ internal fun NagEditor(nag: Nag, onDismiss: () -> Unit, clock: () -> Long = Syst
                     }
                     Row {
                         listOf("Weekdays" to (1..5).toSet(), "Every day" to everyDay, "Weekends" to setOf(6, 7))
-                            .forEach { (label, set) -> TextButton(onClick = { windowDays = dayMask(set) }) { Text(label) } }
+                            .forEach { (label, set) -> TextButton(onClick = { windowDays = DayMask.of(set) }) { Text(label) } }
                     }
                     val format: (Int) -> String = if (is24Hour) ::timeText else ::clockText
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -128,9 +128,9 @@ internal fun NagEditor(nag: Nag, onDismiss: () -> Unit, clock: () -> Long = Syst
                             else MaterialTheme.colorScheme.error)
                 } else if (repeat == Repeat.Custom) {
                     timeValues.forEachIndexed { index, value ->
-                        val days = slotDays(value)
+                        val days = DayMask.days(value)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { editingSlot = index }) { Text(timeText(value / DAY_MASK_SIZE)) }
+                            OutlinedButton(onClick = { editingSlot = index }) { Text(timeText(DayMask.minute(value))) }
                             TextButton(onClick = {
                                 timeValues = ArrayList(timeValues).apply { removeAt(index) }
                             }) { Text("Remove time") }
@@ -146,7 +146,7 @@ internal fun NagEditor(nag: Nag, onDismiss: () -> Unit, clock: () -> Long = Syst
                         }
                     }
                     TextButton(onClick = {
-                        timeValues = ArrayList(timeValues).apply { add(9 * 60 * DAY_MASK_SIZE + dayMask(everyDay)) }
+                        timeValues = ArrayList(timeValues).apply { add(DayMask.slot(9 * 60, everyDay)) }
                     }) { Text("Add time") }
                 }
                 if (list != null) {
@@ -170,36 +170,38 @@ internal fun NagEditor(nag: Nag, onDismiss: () -> Unit, clock: () -> Long = Syst
                     val now = clock()
                     val anchor = startsAt ?: now
                     require(!useWindow || window.valid) { "Choose different start and end times and at least one day" }
-                    val slots = if (useWindow) listOf(Slot(windowStart, window.weekdays)) else if (repeat == Repeat.Custom) {
-                        require(timeValues.isNotEmpty() && timeValues.all { slotDays(it).isNotEmpty() }) {
+                    val slots = if (useWindow) listOf(window.slot) else if (repeat == Repeat.Custom) {
+                        require(timeValues.isNotEmpty() && timeValues.all { DayMask.days(it).isNotEmpty() }) {
                             "Add a time and select at least one day for each time"
                         }
-                        timeValues.map { Slot(it / DAY_MASK_SIZE, slotDays(it)) }
-                    } else schedule.slots
-                    val defaultDay = Instant.ofEpochMilli(anchor).atZone(zone).dayOfMonth
-                    val nextSchedule = Schedule(anchor, repeat,
-                        if (repeat == Repeat.EveryDays) number(intervalDays, 1..3650, "Days") else schedule.intervalDays,
-                        if (repeat == Repeat.Monthly) monthDay.takeIf { it.isNotBlank() }
-                            ?.let { number(it, 1..31, "Day of month") } ?: defaultDay else schedule.monthDay,
-                        slots)
+                        timeValues.map(DayMask::toSlot)
+                    } else null
+                    val nextSchedule = schedule.edited(anchor, repeat, zone,
+                        intervalDays = if (repeat == Repeat.EveryDays) {
+                            number(intervalDays, NagLimits.INTERVAL_DAYS, "Days")
+                        } else null,
+                        monthDay = if (repeat == Repeat.Monthly) monthDay.takeIf { it.isNotBlank() }
+                            ?.let { number(it, NagLimits.MONTH_DAY, "Day of month") } else null,
+                        slots = slots)
                     nag.copy(title = title.trim(), notes = notes, schedule = nextSchedule,
                         window = if (useWindow) window else null,
-                        interval = number(interval, 1..1440, "Reminder interval"), escalation = escalation,
-                        snoozeMinutes = number(snooze, 1..1440, "Snooze length"),
-                        snoozeLimit = limit.takeIf { it.isNotBlank() }?.let { number(it, 0..1000, "Snooze limit") },
-                        workMinutes = number(work, 1..1440, "Work session"))
+                        interval = number(interval, NagLimits.MINUTES, "Reminder interval"), escalation = escalation,
+                        snoozeMinutes = number(snooze, NagLimits.MINUTES, "Snooze length"),
+                        snoozeLimit = limit.takeIf { it.isNotBlank() }
+                            ?.let { number(it, NagLimits.SNOOZE_LIMIT, "Snooze limit") },
+                        workMinutes = number(work, NagLimits.MINUTES, "Work session"))
                 }.onSuccess(onSave).onFailure { error = it.message ?: "Check the reminder settings" }
             }) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
     if (pickDate) {
         val date = rememberDatePickerState(initialSelectedDateMillis =
-            local.toLocalDate().atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
+            local.date.atStartOfDayIn(TimeZone.UTC).toEpochMilliseconds())
         DatePickerDialog(onDismissRequest = { pickDate = false }, confirmButton = {
             TextButton(onClick = {
                 date.selectedDateMillis?.let {
-                    val day = Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()
-                    startsAt = day.atTime(local.toLocalTime()).atZone(zone).toInstant().toEpochMilli()
+                    val day = Instant.fromEpochMilliseconds(it).toLocalDateTime(TimeZone.UTC).date
+                    startsAt = day.atTime(local.time).toInstant(zone).toEpochMilliseconds()
                 }
                 pickDate = false
             }) { Text("OK") }
@@ -209,8 +211,8 @@ internal fun NagEditor(nag: Nag, onDismiss: () -> Unit, clock: () -> Long = Syst
     }
     if (editingSlot in timeValues.indices) {
         val value = timeValues[editingSlot]
-        TimeDialog(value / DAY_MASK_SIZE, { editingSlot = -1 }) { minute ->
-            updateSlot(editingSlot, minute * DAY_MASK_SIZE + value % DAY_MASK_SIZE)
+        TimeDialog(DayMask.minute(value), { editingSlot = -1 }) { minute ->
+            updateSlot(editingSlot, minute * DayMask.SIZE + value % DayMask.SIZE)
         }
     }
     if (editingWindow != 0) {
@@ -220,7 +222,7 @@ internal fun NagEditor(nag: Nag, onDismiss: () -> Unit, clock: () -> Long = Syst
     }
     if (pickTime) {
         TimeDialog(local.hour * 60 + local.minute, { pickTime = false }) { minute ->
-            startsAt = local.toLocalDate().atTime(minute / 60, minute % 60).atZone(zone).toInstant().toEpochMilli()
+            startsAt = local.date.atTime(minute / 60, minute % 60).toInstant(zone).toEpochMilliseconds()
         }
     }
 }

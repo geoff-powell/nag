@@ -10,7 +10,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.text.format.DateUtils
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.result.contract.ActivityResultContracts
@@ -145,25 +144,21 @@ class MainActivity : ComponentActivity() {
             lists = false
             selected = null
             selectedList = null
-            when ((uri.host ?: uri.path?.trim('/'))?.lowercase()) {
-                "nags" -> Unit
-                "new-nag", "newnag" -> draft = newNag()
-                "nag" -> {
-                    val id = uri.getQueryParameter("id")
-                    selected = state.nags.firstOrNull { it.id.equals(id, ignoreCase = true) }?.id
-                        ?: error("Nag not found on this device")
-                }
-                "add", "new" -> save(nagFromLink(uri, now, state.nags))
-                "lists" -> lists = true
-                "list" -> {
-                    val id = uri.getQueryParameter("id")
+            when (val route = NagRoute.of(uri.host, uri.path, uri.getQueryParameter("id"))) {
+                NagRoute.Nags -> Unit
+                NagRoute.NewNag -> draft = newNag()
+                is NagRoute.Nag -> selected = state.nags.firstOrNull { it.id.equals(route.id, ignoreCase = true) }?.id
+                    ?: error("Nag not found on this device")
+                NagRoute.Add -> save(nagFromLink(uri, now, state.nags))
+                NagRoute.Lists -> lists = true
+                is NagRoute.List -> {
                     lists = true
-                    selectedList = state.lists.firstOrNull { it.id.equals(id, ignoreCase = true) }?.id
+                    selectedList = state.lists.firstOrNull { it.id.equals(route.id, ignoreCase = true) }?.id
                         ?: error("List not found on this device")
                 }
-                "locks", "unlock" -> locks = true
-                "scan" -> error("Scan proof is unavailable on Android")
-                else -> error("Unknown Nag link")
+                NagRoute.Locks -> locks = true
+                NagRoute.Scan -> error("Scan proof is unavailable on Android")
+                NagRoute.Unknown -> error("Unknown Nag link")
             }
         }.onFailure { message = it.message ?: "Could not open Nag link" }
     }
@@ -181,7 +176,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun updateNag(id: String, transform: (Nag) -> Nag) {
-        change { state -> state.copy(nags = state.nags.map { if (it.id == id) transform(it) else it }) }
+        change { it.updateNag(id, transform) }
     }
 
     private fun showPage(lists: Boolean = false, locks: Boolean = false, settings: Boolean = false) {
@@ -204,19 +199,7 @@ class MainActivity : ComponentActivity() {
     private fun saveList(edit: ListEdit) {
         val now = System.currentTimeMillis()
         val zone = TimeZone.currentSystemDefault()
-        change { before ->
-            val current = before.list(edit.list.id)
-            val list = current?.rename(edit.list.title, now)?.withTags(edit.list.tagIds, now)?.let {
-                if (it.stopNagWhenDone == edit.list.stopNagWhenDone) it
-                else it.copy(stopNagWhenDone = edit.list.stopNagWhenDone, updatedAt = now)
-            } ?: edit.list
-            val state = edit.newTags.fold(before) { state, tag -> state.saveTag(tag) }.saveList(list)
-            when {
-                edit.newNag != null -> state.save(edit.newNag, now, zone).link(edit.newNag.id, list.id)
-                edit.linkNag != null -> state.link(edit.linkNag, list.id)
-                else -> state.unlink(list.id)
-            }
-        }
+        change { it.save(edit, now, zone) }
         selectedList = edit.list.id
         listDraft = null
     }
@@ -248,9 +231,7 @@ class MainActivity : ComponentActivity() {
             undoJob = scope.launch {
                 if (snackbar.showSnackbar("Marked done", "Undo", duration = SnackbarDuration.Short)
                     == SnackbarResult.ActionPerformed) {
-                    updateNag(before.id) {
-                        if (it.revision == after.revision) before.copy(revision = it.revision + 1) else it
-                    }
+                    change { it.undoCompletion(before, after) }
                 }
             }
         }
@@ -337,7 +318,7 @@ class MainActivity : ComponentActivity() {
             } else {
                 NagPaneLayout(hasSelection = current != null, list = { modifier ->
                     NagList(modifier, state, selected, now, zone, onSelect = { selected = it }, onClearDone = {
-                        change { it.copy(nags = it.nags.filterNot { nag -> nag.completed && !nag.archived }) }
+                        change { it.clearDone() }
                     }, onCompletionChange = { nag ->
                         if (nag.completed) updateNag(nag.id, Nag::reopen)
                         else complete(nag)
@@ -395,7 +376,7 @@ class MainActivity : ComponentActivity() {
             AlertDialog(onDismissRequest = { deletion = null },
                 title = { Text("Delete nag?") }, text = { Text(nag.title) },
                 confirmButton = { TextButton(onClick = {
-                    change { it.copy(nags = it.nags.filterNot { item -> item.id == nag.id }) }
+                    change { it.delete(nag.id) }
                     deletion = null
                     selected = null
                 }) { Text("Delete") } },
@@ -407,71 +388,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun share(nag: Nag) {
-        if (nag.window != null) {
-            message = "Nag links can't carry a time window."
-            return
+        when (NagLink.shareProblem(nag)) {
+            ShareProblem.TimeWindow -> message = "Nag links can't carry a time window."
+            ShareProblem.MixedWeekdays -> message = "Nag links need the same weekdays for all custom times."
+            null -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, NagLink.share(nag, TimeZone.currentSystemDefault())), null))
         }
-        if (nag.schedule.repeat == Repeat.Custom && nag.schedule.slots.map { it.days }.distinct().size > 1) {
-            message = "Nag links need the same weekdays for all custom times."
-            return
-        }
-        val link = Uri.parse("nag://add").buildUpon()
-            .appendQueryParameter("title", nag.title)
-            .appendQueryParameter("notes", nag.notes)
-            .appendQueryParameter("at", localTime(nag.schedule.anchor).replace(' ', 'T'))
-            .appendQueryParameter("every", nag.interval.toString())
-            .appendQueryParameter("escalation", nag.escalation.name.lowercase())
-            .appendQueryParameter("snooze", nag.snoozeMinutes.toString())
-            .appendQueryParameter("snoozes", nag.snoozeLimit?.toString() ?: "unlimited")
-        val schedule = nag.schedule
-        // NagLink uses one weekday set for all custom times.
-        link.appendQueryParameter("repeat", if (schedule.repeat == Repeat.EveryDays) "every_days"
-            else schedule.repeat.name.lowercase())
-        if (schedule.repeat == Repeat.EveryDays) link.appendQueryParameter("every_days", schedule.intervalDays.toString())
-        if (schedule.repeat == Repeat.Monthly) link.appendQueryParameter("month_day", schedule.monthDay.toString())
-        if (schedule.repeat == Repeat.Custom) {
-            link.appendQueryParameter("times", schedule.slots.joinToString(",") { timeText(it.minute) })
-            link.appendQueryParameter("days", daysText(schedule.slots.first().days))
-        }
-        nag.link?.let { link.appendQueryParameter("link", it) }
-        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
-            .putExtra(Intent.EXTRA_TEXT, link.build().toString()), null))
     }
-}
-
-internal fun status(nag: Nag, now: Long, zone: TimeZone, suppressed: Boolean = false): String {
-    fun relative(time: Long) = DateUtils.getRelativeTimeSpanString(time, now, DateUtils.MINUTE_IN_MILLIS)
-    fun elapsed(since: Long): String {
-        val minutes = ((now - since) / 60_000).coerceAtLeast(0)
-        return if (minutes < 60) "${minutes}m" else "${minutes / 60}h ${minutes % 60}m"
-    }
-    val started = nag.started
-    val snoozed = nag.snoozed
-    val completed = nag.lastCompleted
-    return when {
-        nag.archived -> "Archived"
-        suppressed && !nag.completed -> "List done, reminders paused"
-        nag.completed -> completed?.let { "Done ${relative(it)}" } ?: "Done"
-        snoozed != null && snoozed > now -> "Snoozed until ${localTime(snoozed, java.time.ZoneId.of(zone.id))}"
-        started != null -> "Started ${elapsed(started)} ago" +
-            if (now < started + nag.workMinutes * 60_000L) "" else " / checking in"
-        nag.due <= now && nag.window?.contains(now, zone) == false &&
-            nag.window?.instances(now, zone)?.firstOrNull() != null ->
-            "Outside its hours · back ${relative(nag.window!!.instances(now, zone).first().start)}"
-        nag.due <= now -> {
-            val due = if (now - nag.due < 60_000) "Due now" else "Overdue ${elapsed(nag.due)}"
-            val remaining = nag.snoozeLimit?.let { (it - nag.snoozes).coerceAtLeast(0) }
-            if (remaining == null) due else "$due / $remaining snooze${if (remaining == 1) "" else "s"} left"
-        }
-        completed != null && sameLocalDay(completed, now, zone) -> "Done today / next ${relative(nag.due)}"
-        else -> "Starts ${relative(nag.due)}"
-    }
-}
-
-private fun sameLocalDay(first: Long, second: Long, zone: TimeZone): Boolean {
-    val javaZone = java.time.ZoneId.of(zone.id)
-    return java.time.Instant.ofEpochMilli(first).atZone(javaZone).toLocalDate() ==
-        java.time.Instant.ofEpochMilli(second).atZone(javaZone).toLocalDate()
 }
 
 @Composable
@@ -506,8 +429,8 @@ internal fun NagDetail(nag: Nag, now: Long, zone: TimeZone, onEdit: () -> Unit,
                 if (nag.canSnooze(now)) Box {
                     OutlinedButton(onClick = { snoozeMenu = true }) { Text("Snooze") }
                     DropdownMenu(expanded = snoozeMenu, onDismissRequest = { snoozeMenu = false }) {
-                        listOf(5 to "5 minutes", 15 to "15 minutes", 60 to "1 hour").forEach { (minutes, label) ->
-                            DropdownMenuItem(text = { Text(label) }, onClick = {
+                        SNOOZE_CHOICES.forEach { minutes ->
+                            DropdownMenuItem(text = { Text(snoozeLabel(minutes)) }, onClick = {
                                 snoozeMenu = false
                                 onSnooze(minutes)
                             })

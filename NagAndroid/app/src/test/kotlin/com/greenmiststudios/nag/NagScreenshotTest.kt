@@ -16,6 +16,7 @@ import com.android.resources.NightMode
 import com.android.resources.ScreenOrientation
 import com.android.resources.ScreenSize
 import com.greenmiststudios.nag.core.ListTag
+import com.greenmiststudios.nag.core.LockApp
 import com.greenmiststudios.nag.core.Nag
 import com.greenmiststudios.nag.core.NagWindow
 import com.greenmiststudios.nag.core.Repeat
@@ -30,7 +31,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import java.time.Instant
-import java.time.ZoneOffset
 
 class NagScreenshotTest {
     @get:Rule
@@ -66,7 +66,7 @@ class NagScreenshotTest {
 
     @Test fun phoneEditorDarkLarge() = snapshot(phone.copy(fontScale = 1.5f), dark = true) {
         Nags()
-        NagEditor(overdue, {}, clock = { now }, zone = ZoneOffset.UTC) {}
+        NagEditor(overdue, {}, clock = { now }, zone = TimeZone.UTC) {}
     }
 
     @Test fun phoneSettings() = snapshot {
@@ -94,12 +94,12 @@ class NagScreenshotTest {
 
     @Test fun phoneListEditor() = snapshot {
         Lists()
-        ListEditor(chores, withLists, {}, clock = { now }, zone = ZoneOffset.UTC) {}
+        ListEditor(chores, withLists, {}, clock = { now }, zone = TimeZone.UTC) {}
     }
 
     @Test fun phoneEditorWindow() = snapshot {
         Nags()
-        NagEditor(windowed, {}, clock = { now }, zone = ZoneOffset.UTC, list = chores) {}
+        NagEditor(windowed, {}, clock = { now }, zone = TimeZone.UTC, list = chores) {}
     }
 
     @Test fun phoneListCheckStates() = snapshot {
