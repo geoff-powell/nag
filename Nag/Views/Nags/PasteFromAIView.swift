@@ -9,7 +9,9 @@ struct PasteFromAIView: View {
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @State private var drafts: [NagDraft] = []
+    @State private var drafts: [NagState.BatchDraft] = []
+    /// The row open in the editor, for a batch of several.
+    @State private var editing: NagState.BatchDraft?
     @State private var problems: [String] = []
     @State private var pasted = false
     @State private var copiedInstructions = false
@@ -28,8 +30,8 @@ struct PasteFromAIView: View {
 
                 if !drafts.isEmpty {
                     Section(drafts.count == 1 ? "1 nag" : "\(drafts.count) nags") {
-                        ForEach(drafts, id: \.task.id) { draft in
-                            Button { edit(draft) } label: { row(draft) }
+                        ForEach(drafts) { item in
+                            Button { edit(item) } label: { row(item.draft) }
                                 .tint(.primary)
                         }
                         .onDelete { drafts.remove(atOffsets: $0) }
@@ -64,6 +66,9 @@ struct PasteFromAIView: View {
                 }
             }
             .navigationTitle("Paste from AI")
+            .sheet(item: $editing) { item in
+                TaskEditorView(draft: item.draft) { saved(item) }
+            }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -97,32 +102,51 @@ struct PasteFromAIView: View {
 
     private func read(_ text: String) {
         let found = PastedNags(text: text, now: .now, calendar: model.calendar)
-        var drafts: [NagDraft] = []
-        var problems = found.problems
-        for request in found.requests {
-            do {
-                drafts.append(try model.draft(for: request))
-            } catch {
-                problems.append("“\(request.title)”: \(error.localizedDescription)")
-            }
-        }
-        self.drafts = drafts
-        self.problems = problems
+        let batch = model.drafts(for: found.requests)
+        self.drafts = batch.drafts
+        self.problems = found.problems + batch.failures.map { "“\($0.request.title)”: \($0.error.localizedDescription)" }
         pasted = true
         // One nag goes straight to the editor, like a `nag://add` link.
-        if drafts.count == 1, problems.isEmpty { edit(drafts[0]) }
+        if drafts.count == 1, problems.isEmpty { onEdit(drafts[0].draft); dismiss() }
     }
 
-    private func edit(_ draft: NagDraft) {
-        onEdit(draft)
-        dismiss()
+    private func edit(_ item: NagState.BatchDraft) {
+        if drafts.count == 1 {
+            onEdit(item.draft)
+            dismiss()
+        } else {
+            editing = item
+        }
+    }
+
+    /// The editor saved this nag, so Add must not apply its pasted version over the edit.
+    private func saved(_ item: NagState.BatchDraft) {
+        drafts.removeAll { $0.id == item.id }
+        if drafts.isEmpty, problems.isEmpty { dismiss() }
     }
 
     private func addAll() {
-        for draft in drafts {
-            // Saves the reviewed nag, so a pasted update is applied to the nag as shown here.
-            model.saveTask(draft.task)
+        var remaining: [NagState.BatchDraft] = []
+        var failed: [String] = []
+        for item in drafts {
+            var itemFailed = false
+            for request in item.requests {
+                do {
+                    // Applies to the nags as they are now, so a completion or snooze made while this
+                    // sheet was open isn't overwritten by the copy read at paste time.
+                    try model.apply(request)
+                } catch {
+                    failed.append("“\(request.title)”: \(error.localizedDescription)")
+                    itemFailed = true
+                }
+            }
+            if itemFailed { remaining.append(item) }
         }
-        dismiss()
+        if failed.isEmpty {
+            dismiss()
+        } else {
+            drafts = remaining
+            problems = failed
+        }
     }
 }

@@ -121,18 +121,30 @@ public final class MCPOAuth: @unchecked Sendable {
 
     // MARK: - Clients
 
-    func register(name: String?, redirectURIs: [String]) -> Client {
-        let client = Client(id: MCPHTTPHandler.newToken(), name: name, redirectURIs: redirectURIs, issued: now())
+    /// Registers a client, or returns nil when the cap is reached and every client is approved or may still
+    /// be mid-approval. Only stale clients (no grant, older than a code's lifetime, no live code) are evicted.
+    func register(name: String?, redirectURIs: [String]) -> Client? {
+        let date = now()
+        let client = Client(id: MCPHTTPHandler.newToken(), name: name, redirectURIs: redirectURIs, issued: date)
+        var accepted = true
         change(notify: false) { state in
-            state.clients.append(client)
-            // Drop the oldest clients that were never approved. Grants are capped lower, so there's always one.
-            while state.clients.count > Self.maxClients {
-                let granted = Set(state.grants.map(\.clientID))
-                guard let index = state.clients.firstIndex(where: { !granted.contains($0.id) }) else { break }
-                state.clients.remove(at: index)
+            let granted = Set(state.grants.map(\.clientID))
+            let pending = Set(codes.values.filter { $0.expiry > date }.map(\.clientID))
+            func evictable(_ c: Client) -> Bool {
+                !granted.contains(c.id) && !pending.contains(c.id) && date.timeIntervalSince(c.issued) > Self.codeLifetime
             }
+            var candidate = state
+            candidate.clients.append(client)
+            while candidate.clients.count > Self.maxClients {
+                guard let index = candidate.clients.firstIndex(where: evictable) else {
+                    accepted = false
+                    return
+                }
+                candidate.clients.remove(at: index)
+            }
+            state = candidate
         }
-        return client
+        return accepted ? client : nil
     }
 
     func client(_ id: String) -> Client? {
@@ -154,6 +166,11 @@ public final class MCPOAuth: @unchecked Sendable {
             pruneFailures()
             failures.append(now())
         }
+    }
+
+    /// Forgets wrong guesses. Call when the connection code changes, since guesses at the old one are useless.
+    public func resetFailures() {
+        lock.withLock { failures.removeAll() }
     }
 
     private func pruneFailures() {
@@ -180,15 +197,15 @@ public final class MCPOAuth: @unchecked Sendable {
     }
 
     /// Trades an authorization code for tokens. A code works once, right or wrong.
-    func exchange(code: String, verifier: String, clientID: String?, redirectURI: String?) -> Result<Tokens, Failure> {
+    func exchange(code: String, verifier: String, clientID: String, redirectURI: String) -> Result<Tokens, Failure> {
         let issued: Code? = lock.withLock { codes.removeValue(forKey: code) }
         guard let issued, issued.expiry > now() else {
             return .failure(Failure(code: "invalid_grant", description: "The authorization code is unknown, used or expired."))
         }
-        if let clientID, clientID != issued.clientID {
+        if clientID != issued.clientID {
             return .failure(Failure(code: "invalid_grant", description: "The code was issued to another client."))
         }
-        if let redirectURI, redirectURI != issued.redirectURI {
+        if redirectURI != issued.redirectURI {
             return .failure(Failure(code: "invalid_grant", description: "redirect_uri doesn't match."))
         }
         guard Self.codeChallenge(for: verifier) == issued.codeChallenge else {

@@ -161,6 +161,39 @@ extension NagState {
         return NagDraft(task: task, original: original)
     }
 
+    /// One nag from a batch of requests: its draft, and the requests that produce it, in order.
+    public struct BatchDraft: Hashable, Sendable, Identifiable {
+        public var draft: NagDraft
+        public var requests: [NagRequest]
+        public var id: UUID { draft.task.id }
+    }
+
+    /// Drafts for a batch of requests, as if applied in order: a later request for the same source item
+    /// updates the earlier one's draft instead of making a second nag. One draft per nag, in the order each
+    /// first appeared, with `original` from this state. `failures` lists the requests that couldn't be drafted.
+    public func drafts(
+        for requests: [NagRequest], now: Date, calendar: Calendar
+    ) -> (drafts: [BatchDraft], failures: [(request: NagRequest, error: NagRequestError)]) {
+        var scratch = self
+        var drafts: [BatchDraft] = []
+        var failures: [(request: NagRequest, error: NagRequestError)] = []
+        for request in requests {
+            do {
+                let draft = try scratch.draft(for: request, now: now, calendar: calendar)
+                let saved = scratch.save(draft.task, now: now)
+                let result = NagDraft(task: saved, original: task(saved.id))
+                if let index = drafts.firstIndex(where: { $0.draft.task.id == saved.id }) {
+                    drafts[index] = BatchDraft(draft: result, requests: drafts[index].requests + [request])
+                } else {
+                    drafts.append(BatchDraft(draft: result, requests: [request]))
+                }
+            } catch {
+                failures.append((request, error))
+            }
+        }
+        return (drafts, failures)
+    }
+
     /// Adds the nag `request` describes, or updates the one made earlier from the same source item.
     /// Sending an unchanged item again changes nothing.
     @discardableResult

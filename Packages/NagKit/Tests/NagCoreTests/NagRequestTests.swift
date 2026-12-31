@@ -6,6 +6,44 @@ struct NagRequestTests {
     let calendar = Fixture.calendar
     let now = Fixture.date(28, 10)
 
+    @Test func batchMergesRepeatedSourceItemsIntoOneNewDraft() {
+        let batch = NagState().drafts(for: [
+            NagRequest(title: "First", source: "Claude", externalID: "1"),
+            NagRequest(title: "Later", source: "Claude", externalID: "1"),
+        ], now: now, calendar: calendar)
+        #expect(batch.failures.isEmpty)
+        #expect(batch.drafts.count == 1)
+        #expect(batch.drafts[0].draft.task.title == "Later")
+        #expect(batch.drafts[0].draft.isNew)
+        #expect(batch.drafts[0].requests.count == 2)
+    }
+
+    @Test func batchRepeatsOfASavedItemUpdateItOnce() throws {
+        var state = NagState()
+        let saved = try state.apply(NagRequest(title: "Old", source: "Claude", externalID: "1"), now: now, calendar: calendar).task
+        let batch = state.drafts(for: [
+            NagRequest(title: "Mid", source: "Claude", externalID: "1"),
+            NagRequest(title: "Final", notes: "n", source: "Claude", externalID: "1"),
+        ], now: now, calendar: calendar)
+        #expect(batch.drafts.count == 1)
+        #expect(batch.drafts[0].draft.original == saved)
+        #expect(batch.drafts[0].draft.task.id == saved.id)
+        #expect(batch.drafts[0].draft.task.title == "Final")
+        #expect(batch.drafts[0].draft.task.notes == "n")
+    }
+
+    @Test func batchKeepsDifferentIdentitiesSeparate() {
+        let batch = NagState().drafts(for: [
+            NagRequest(title: "A", source: "Claude", externalID: "1"),
+            NagRequest(title: "B", source: "Claude", externalID: "2"),
+            NagRequest(title: "C"),
+            NagRequest(title: "C"),
+            NagRequest(title: " "),
+        ], now: now, calendar: calendar)
+        #expect(batch.drafts.map(\.draft.task.title) == ["A", "B", "C", "C"])
+        #expect(batch.failures.count == 1)
+    }
+
     @Test func addsANewNagStartingNow() throws {
         var state = NagState()
         let draft = try state.apply(NagRequest(title: "  Call mum  ", source: "Claude"), now: now, calendar: calendar)

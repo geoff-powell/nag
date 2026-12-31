@@ -57,6 +57,25 @@ struct PastedNagsTests {
         #expect(pasted.requests.map(\.title) == ["Call mum"])
     }
 
+    @Test func recognizedFieldsWithoutATextFormAreReportedNotDropped() {
+        for json in [
+            #"{"title": "A", "start": {"x": 1}}"#,
+            #"{"title": "A", "days": {"x": 1}}"#,
+            #"{"title": "A", "days": [{}]}"#,
+        ] {
+            let pasted = read(json)
+            #expect(pasted.requests.isEmpty, "\(json)")
+            #expect(pasted.problems.count == 1, "\(json)")
+        }
+    }
+
+    @Test func nullAndUnknownFieldsAreIgnored() {
+        let pasted = read(#"{"title": "A", "start": null, "foo": {}}"#)
+        #expect(pasted.requests.map(\.title) == ["A"])
+        #expect(pasted.requests[0].startAt == nil)
+        #expect(pasted.problems.isEmpty)
+    }
+
     @Test func badItemsAreReportedAndTheRestKept() {
         let pasted = read(#"[{"title": "Good"}, {"title": "Bad", "repeat": "yearly"}, {"title": " "}]"#)
         #expect(pasted.requests.map(\.title) == ["Good"])

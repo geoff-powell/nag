@@ -7,6 +7,7 @@ struct TaskEditorView: View {
 
     private let isNew: Bool
     private let original: NagTask?
+    private var onSave: (() -> Void)?
     @State private var task: NagTask
     @State private var startNow: Bool
     @State private var showMore = false
@@ -26,9 +27,10 @@ struct TaskEditorView: View {
         self.init(task: task ?? NagTask(title: ""), original: task, startNow: task == nil)
     }
 
-    /// Reviews a nag from a link before saving it.
-    init(draft: NagDraft) {
+    /// Reviews a nag from a link before saving it. `onSave` runs after it's saved.
+    init(draft: NagDraft, onSave: (() -> Void)? = nil) {
         self.init(task: draft.task, original: draft.original, startNow: false)
+        self.onSave = onSave
     }
 
     private init(task: NagTask, original: NagTask?, startNow: Bool) {
@@ -486,6 +488,7 @@ struct TaskEditorView: View {
         }
         task.alignStartToSchedule(previous: original, now: .now, calendar: model.calendar)
         model.saveTask(task)
+        onSave?()
         if #available(iOS 26, *), task.style.alarmMode != .off {
             Task {
                 await NagAlarmSync.requestAuthorizationIfNeeded()

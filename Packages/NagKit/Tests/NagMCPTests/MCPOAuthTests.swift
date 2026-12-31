@@ -240,7 +240,7 @@ struct MCPOAuthTests {
         let clientID = try clientID(handler)
 
         let wrongVerifier = try code(clientID, with: handler)
-        let (wrong, wrongBody) = exchange(["grant_type": "authorization_code", "code": wrongVerifier, "code_verifier": "nope"], with: handler)
+        let (wrong, wrongBody) = exchange(["grant_type": "authorization_code", "code": wrongVerifier, "code_verifier": "nope", "client_id": clientID, "redirect_uri": redirect], with: handler)
         #expect(wrong.status == 400)
         #expect(wrongBody?["error"] == "invalid_grant")
 
@@ -266,9 +266,72 @@ struct MCPOAuthTests {
         let handler = handler()
         let clientID = try clientID(handler)
         let code = try code(clientID, with: handler)
-        let body: JSONValue = ["grant_type": "authorization_code", "code": .string(code), "code_verifier": .string(verifier)]
+        let body: JSONValue = [
+            "grant_type": "authorization_code", "code": .string(code), "code_verifier": .string(verifier),
+            "client_id": .string(clientID), "redirect_uri": .string(redirect),
+        ]
         let response = handler.respond(to: HTTPRequest(method: "POST", path: "/oauth/token", headers: ["Content-Type": "application/json"], body: body.encoded()))
         #expect(response.status == 200)
+    }
+
+    @Test func codeExchangeRequiresClientAndRedirect() throws {
+        let handler = handler()
+        let clientID = try clientID(handler)
+        let full = ["grant_type": "authorization_code", "code_verifier": verifier, "client_id": clientID, "redirect_uri": redirect]
+        for omitted in ["client_id", "redirect_uri"] {
+            var fields = full
+            fields["code"] = try code(clientID, with: handler)
+            fields[omitted] = nil
+            let (response, body) = exchange(fields, with: handler)
+            #expect(response.status == 400)
+            #expect(body?["error"] == "invalid_request")
+        }
+    }
+
+    // MARK: - Lockout and registration limits
+
+    @Test func resetFailuresClearsLockout() throws {
+        let oauth = MCPOAuth(store: store)
+        let handler = handler(oauth: oauth)
+        let clientID = try clientID(handler)
+        var fields = authorization(clientID)
+        fields["action"] = "allow"
+        fields["connection_code"] = "wrong"
+        for _ in 0..<5 { _ = postForm("/oauth/authorize", fields, to: handler) }
+        fields["connection_code"] = token
+        #expect(postForm("/oauth/authorize", fields, to: handler).status == 429)
+        oauth.resetFailures()
+        #expect(postForm("/oauth/authorize", fields, to: handler).status == 302)
+    }
+
+    @Test func lockoutIsSharedAcrossClients() throws {
+        let handler = handler()
+        for _ in 0..<5 {
+            var fields = authorization(try clientID(handler))
+            fields["action"] = "allow"
+            fields["connection_code"] = "wrong"
+            #expect(postForm("/oauth/authorize", fields, to: handler).status == 401)
+        }
+        var fields = authorization(try clientID(handler))
+        fields["action"] = "allow"
+        fields["connection_code"] = token
+        #expect(postForm("/oauth/authorize", fields, to: handler).status == 429)
+    }
+
+    @Test func registrationDoesNotEvictFreshClients() throws {
+        let clock = Clock()
+        let oauth = MCPOAuth(store: store, now: { clock.now })
+        let handler = handler(oauth: oauth)
+        let first = try clientID(handler)
+        for _ in 1..<MCPOAuth.maxClients { #expect(register(with: handler).status == 201) }
+        let refused = register(with: handler)
+        #expect(refused.status == 503)
+        #expect(JSONValue.decode(refused.body)?["error"] == "temporarily_unavailable")
+        #expect(oauth.client(first) != nil)
+
+        clock.advance(MCPOAuth.codeLifetime + 1)
+        #expect(register(with: handler).status == 201)
+        #expect(oauth.client(first) == nil)
     }
 
     @Test func accessTokensAndTheStaticTokenBothWork() throws {

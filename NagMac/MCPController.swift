@@ -100,6 +100,7 @@ final class MCPController {
     func regenerateToken() {
         token = MCPHTTPHandler.newToken()
         defaults.set(token, forKey: Key.token)
+        oauth.resetFailures()
         restart()
     }
 

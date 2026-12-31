@@ -93,7 +93,12 @@ extension MCPHTTPHandler {
             .map { String($0.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.maxClientNameLength)) }
             .flatMap { $0.isEmpty ? nil : $0 }
 
-        let client = oauth.register(name: name, redirectURIs: redirectURIs)
+        guard let client = oauth.register(name: name, redirectURIs: redirectURIs) else {
+            return .json(503, [
+                "error": "temporarily_unavailable",
+                "error_description": "Too many apps are waiting to connect. Try again in a few minutes.",
+            ])
+        }
         var body: [String: JSONValue] = [
             "client_id": .string(client.id),
             "client_id_issued_at": .int(Int(client.issued.timeIntervalSince1970)),
@@ -184,7 +189,7 @@ extension MCPHTTPHandler {
             return Self.redirect(authorization.redirectURI, ["error": "access_denied", "state": authorization.state])
         }
         if oauth.isLockedOut() {
-            return Self.page(429, title: "Too many tries", message: "Too many wrong connection codes. Wait 15 minutes, then try again.")
+            return Self.page(429, title: "Too many tries", message: "Too many wrong connection codes. Wait 15 minutes, or rotate the connection code in Nag (Settings, AI assistants, New token), then try again.")
         }
         guard Self.matches(form["connection_code"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "", token: token) else {
             oauth.recordFailure()
@@ -239,7 +244,10 @@ extension MCPHTTPHandler {
             guard let code = parameters["code"], let verifier = parameters["code_verifier"] else {
                 return Self.oauthError("invalid_request", "code and code_verifier are required.")
             }
-            result = oauth.exchange(code: code, verifier: verifier, clientID: clientID, redirectURI: parameters["redirect_uri"])
+            guard let clientID, let redirectURI = parameters["redirect_uri"] else {
+                return Self.oauthError("invalid_request", "client_id and redirect_uri are required.")
+            }
+            result = oauth.exchange(code: code, verifier: verifier, clientID: clientID, redirectURI: redirectURI)
         case "refresh_token":
             guard let refreshToken = parameters["refresh_token"] else {
                 return Self.oauthError("invalid_request", "refresh_token is required.")
@@ -277,7 +285,7 @@ extension MCPHTTPHandler {
         let errorHTML = error.map { "<p class=\"error\" role=\"alert\">\(escape($0))</p>" } ?? ""
         let content = """
             <h1>Connect \(name) to Nag</h1>
-            <p>\(name) will be able to add, list, finish and snooze your nags.</p>
+            <p>\(name) will be able to add, list, finish and snooze your nags, and read and change your task lists.</p>
             <form method="post" action="\(authorizePath)">
             \(hidden)
             <label for="code">Connection code</label>

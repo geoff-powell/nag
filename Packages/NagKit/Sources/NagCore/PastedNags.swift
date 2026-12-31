@@ -129,7 +129,11 @@ public struct PastedNags: Hashable, Sendable {
     static func request(_ fields: [String: Value], now: Date, calendar: Calendar) throws(NagRequestError) -> NagRequest {
         var parameters: [String: String] = [:]
         for (name, value) in fields {
-            guard let parameter = argumentParameters[name.lowercased()], let text = value.text else { continue }
+            guard let parameter = argumentParameters[name.lowercased()] else { continue }
+            if case .null = value { continue }
+            guard let text = value.text else {
+                throw .invalidValue(parameter: name, value: "\(value)")
+            }
             parameters[parameter] = text
         }
         if case .bool(true) = fields["unlimited_snoozes"] { parameters["snoozes"] = "unlimited" }
@@ -163,7 +167,11 @@ public struct PastedNags: Hashable, Sendable {
             case .number(let number): number == number.rounded() && abs(number) < 1e15 ? String(Int(number)) : String(number)
             case .string(let string): string
             case .array(let items):
-                items.compactMap(\.text).joined(separator: ",")
+                // A list with an item that has no text form is unreadable, not shortened.
+                items.reduce(into: Optional([String]())) { parts, item in
+                    guard let text = item.text, parts != nil else { parts = nil; return }
+                    parts?.append(text)
+                }?.joined(separator: ",")
             }
         }
     }
