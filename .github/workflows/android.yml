@@ -3,9 +3,9 @@ name: Android
 on:
   push:
     branches: [main]
-    paths: ['NagAndroid/**', 'fixtures/**', 'Config/Base.xcconfig', '.github/workflows/android.yml']
+    paths: ['NagAndroid/**', 'shared/**', 'fixtures/**', 'Config/Base.xcconfig', '.github/workflows/android.yml']
   pull_request:
-    paths: ['NagAndroid/**', 'fixtures/**', 'Config/Base.xcconfig', '.github/workflows/android.yml']
+    paths: ['NagAndroid/**', 'shared/**', 'fixtures/**', 'Config/Base.xcconfig', '.github/workflows/android.yml']
   workflow_dispatch:
 
 concurrency:
@@ -33,12 +33,13 @@ jobs:
           cache-dependency-path: |
             NagAndroid/**/*.gradle.kts
             NagAndroid/gradle/wrapper/gradle-wrapper.properties
+            shared/**/*.gradle.kts
       - name: Run tests, verify screenshots, lint and assemble the debug APK
         id: android-checks
         env:
           TZ: UTC
         # verifyPaparazziDebug runs testDebugUnitTest with golden comparison enabled.
-        run: ./gradlew --no-daemon --continue :core:jvmTest :app:verifyPaparazziDebug :app:lintDebug :app:assembleDebug
+        run: ./gradlew --no-daemon --continue :shared:core:jvmTest :app:verifyPaparazziDebug :app:lintDebug :app:assembleDebug
       - name: Upload Android test reports and screenshot diffs
         if: ${{ failure() && steps.android-checks.outcome == 'failure' }}
         uses: actions/upload-artifact@v4
@@ -47,6 +48,7 @@ jobs:
           path: |
             NagAndroid/app/build/reports/tests/testDebugUnitTest/
             NagAndroid/app/build/paparazzi/failures/debug/
+            shared/core/build/reports/tests/jvmTest/
           if-no-files-found: ignore
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
