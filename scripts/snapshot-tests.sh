@@ -78,11 +78,11 @@ run() {
     local bundle="$results/$name.xcresult"
     rm -rf "$bundle" "$results/$name-failures"
 
-    echo "Building $scheme…"
+    echo "Building ${scheme}…"
     xcodebuild build-for-testing -project Nag.xcodeproj -scheme "$scheme" -destination "$destination" \
         -derivedDataPath "$derived" "$@" -quiet
 
-    echo "Running $scheme…"
+    echo "Running ${scheme}…"
     local status=0
     xcodebuild test-without-building -project Nag.xcodeproj -scheme "$scheme" -destination "$destination" \
         -derivedDataPath "$derived" -resultBundlePath "$bundle" "$@" -quiet || status=$?

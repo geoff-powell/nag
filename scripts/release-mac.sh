@@ -102,7 +102,7 @@ if [[ -n "${NAG_GITHUB_USER:-}" ]]; then
     export GH_TOKEN
 fi
 tag="mac-v$version-$build_number"
-echo "Publishing GitHub release $tag…"
+echo "Publishing GitHub release ${tag}…"
 gh release create "$tag" "$zip" \
     --target "$(git rev-parse HEAD)" \
     --title "Nag for Mac $version ($build_number)" \
