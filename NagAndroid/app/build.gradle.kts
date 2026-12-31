@@ -50,7 +50,7 @@ android {
     }
 }
 dependencies {
-    implementation(project(":core"))
+    implementation("com.greenmiststudios.nag:core")
     implementation("org.jetbrains.compose.material3:material3:1.9.0")
     implementation("org.jetbrains.compose.material3:material3-adaptive-navigation-suite:1.9.0")
     implementation("org.jetbrains.compose.material:material-icons-core:1.7.3")

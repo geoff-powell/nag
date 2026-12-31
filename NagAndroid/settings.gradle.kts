@@ -4,4 +4,6 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "NagAndroid"
-include(":app", ":core")
+include(":app")
+// The Kotlin rules module lives in the shared build at the repo root.
+includeBuild("../shared")
