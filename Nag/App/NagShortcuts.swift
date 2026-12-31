@@ -26,6 +26,24 @@ struct NagShortcuts: AppShortcutsProvider {
             systemImageName: "checkmark.circle"
         )
         AppShortcut(
+            intent: AddListTaskIntent(),
+            phrases: [
+                "Add a task to a list in \(.applicationName)",
+                "Add to my \(\.$list) list in \(.applicationName)",
+            ],
+            shortTitle: "Add List Task",
+            systemImageName: "text.badge.plus"
+        )
+        AppShortcut(
+            intent: TickOffListTaskIntent(),
+            phrases: [
+                "Tick off a task in \(.applicationName)",
+                "Tick off my \(\.$list) list in \(.applicationName)",
+            ],
+            shortTitle: "Tick Off Task",
+            systemImageName: "checklist.checked"
+        )
+        AppShortcut(
             intent: SnoozeNagIntent(),
             phrases: ["Snooze a nag in \(.applicationName)"],
             shortTitle: "Snooze Nag",

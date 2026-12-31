@@ -4,6 +4,7 @@ import SwiftUI
 struct MenuBarView: View {
     @Environment(MacModel.self) private var model
     @Environment(AppUpdater.self) private var updater
+    @Environment(\.fixedNow) private var fixedNow
     @State private var quickTitle = ""
     @State private var readingQuickAdd = false
     @State private var undo: (taskID: UUID, deadline: Date)?
@@ -17,7 +18,7 @@ struct MenuBarView: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 15)) { context in
             // The tick's date can be up to 15s old when a change re-renders the menu.
-            content(now: max(context.date, .now))
+            content(now: fixedNow ?? max(context.date, .now))
         }
         .frame(width: 340)
     }
@@ -133,7 +134,7 @@ struct MenuBarView: View {
                         if task.isAwaitingPlace, let trigger = task.placeTrigger {
                             Text(trigger.event.shortLabel(model.state.placeName(trigger.place)))
                         } else {
-                            Text(task.startAt, format: .relative(presentation: .named))
+                            Text(task.startAt.relative(to: now))
                         }
                     }
                     .foregroundStyle(.secondary)

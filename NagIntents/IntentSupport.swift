@@ -33,6 +33,10 @@ func intentError(_ failure: NagActions.Failure) -> any Error {
     IntentFailure(message: failure.errorDescription ?? "Nag couldn't complete that action.")
 }
 
+func intentError(_ message: String) -> any Error {
+    IntentFailure(message: message)
+}
+
 private struct IntentFailure: LocalizedError, CustomLocalizedStringResourceConvertible {
     let message: String
     var errorDescription: String? { message }

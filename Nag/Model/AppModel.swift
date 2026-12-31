@@ -38,8 +38,8 @@ final class AppModel {
     @ObservationIgnored private(set) var placeMonitor: PlaceMonitor?
     /// Location access, mirrored from `placeMonitor` so views update when it changes.
     private(set) var locationStatus: CLAuthorizationStatus = .notDetermined
-    /// UI tests: no iCloud, and no shields, DeviceActivity schedules or notifications. On a real
-    /// iPhone those are shared with the user's real Nag, so a test run must not touch them.
+    /// UI and snapshot tests: no iCloud, no permission checks, and no shields, DeviceActivity schedules or
+    /// notifications. On a real iPhone those are shared with the user's real Nag, so a test run must not touch them.
     @ObservationIgnored private let isolated: Bool
     @ObservationIgnored private var celebrationCount = 0
     @ObservationIgnored private let celebrationSeed = UInt64.random(in: .min ... .max)
@@ -49,7 +49,7 @@ final class AppModel {
         self.isolated = isolated
         self.assistant = isolated ? UnavailableNagAssistant() : NagAssistant.make()
         self.state = store.load()
-        self.screenTimeStatus = AuthorizationCenter.shared.authorizationStatus
+        self.screenTimeStatus = isolated ? .notDetermined : AuthorizationCenter.shared.authorizationStatus
     }
 
     func start() {
@@ -104,6 +104,7 @@ final class AppModel {
             // Re-register each launch so CloudKit's change pushes keep arriving.
             UIApplication.shared.registerForRemoteNotifications()
         }
+        NagShortcuts.updateAppShortcutParameters()
         startPlaceMonitor()
         sync()
     }
@@ -154,13 +155,23 @@ final class AppModel {
     }
 
     func reload() {
+        let previousListTitles = state.lists.map(\.title)
         state = store.load()
         buddy?.stateChanged(state)
+        refreshShortcutsIfListTitlesChanged(from: previousListTitles)
+    }
+
+    /// Siri phrases such as "Add to my packing list" name lists, so they need the current titles.
+    private func refreshShortcutsIfListTitlesChanged(from previousTitles: [String]) {
+        if state.lists.map(\.title) != previousTitles {
+            NagShortcuts.updateAppShortcutParameters()
+        }
     }
 
     /// Applies a change to the stored state, then syncs everything that depends on it.
     func update(_ change: (inout NagState) -> Void) {
         let previousQuietHours = state.settings.syncedQuietHours
+        let previousListTitles = state.lists.map(\.title)
         let previousShared = state.buddy.shared
         state = store.update { state in
             change(&state)
@@ -175,6 +186,7 @@ final class AppModel {
             buddySharedSync?.reconcile()
         }
         buddy?.stateChanged(state)
+        refreshShortcutsIfListTitlesChanged(from: previousListTitles)
         sync()
     }
 
@@ -201,8 +213,8 @@ final class AppModel {
 
     // MARK: - Nags
 
-    var outstandingCount: Int {
-        state.dueCount(at: .now, calendar: calendar)
+    func outstandingCount(at now: Date) -> Int {
+        state.dueCount(at: now, calendar: calendar)
     }
 
     /// The key a nag must be scanned with, if it has one that still exists.
@@ -675,6 +687,7 @@ final class AppModel {
     // MARK: - Permissions
 
     func refreshPermissions() async {
+        guard !isolated else { return }
         notificationStatus = await NotificationSync.authorizationStatus()
         screenTimeStatus = AuthorizationCenter.shared.authorizationStatus
         let approved = screenTimeStatus == .approved
