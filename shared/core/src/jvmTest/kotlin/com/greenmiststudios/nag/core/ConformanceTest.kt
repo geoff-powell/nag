@@ -154,7 +154,7 @@ class ConformanceTest {
         // Fixture files this runner evaluates; a new fixture must be added here and given a test above.
         val RULES = setOf("escalation", "snooze", "quiet-hours", "recurrence")
 
-        // Gradle runs tests from the module directory, NagAndroid/core.
+        // Gradle runs tests from the module directory, shared/core.
         val fixtures: File = File("../../fixtures/core-conformance").canonicalFile
 
         fun parseTime(text: String) = Instant.parse(text).toEpochMilliseconds()

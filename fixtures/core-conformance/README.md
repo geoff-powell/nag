@@ -1,8 +1,7 @@
 # Core conformance fixtures
 
 Language-neutral input and output cases for Nag's core rules. The Swift (`NagCore`), C# (`Nag.Core`) and
-Kotlin (`NagAndroid/core`) implementations each run every file here, as does the KMP prototype in
-`spikes/kmp-core`. See issue #41.
+Kotlin (`shared/core`) implementations each run every file here. See issue #41.
 
 Swift is the reference: `expect` is what `NagCore` does, except where a `swift` divergence marks a bug
 in `NagCore` itself. Those cases expect the intended behaviour. Cases where Swift's daylight saving
@@ -47,8 +46,7 @@ behaviour was characterized rather than designed say so in their `note`.
 | --- | --- | --- |
 | Swift | `Packages/NagKit/Tests/NagCoreTests/ConformanceTests.swift` | `swift test --package-path Packages/NagKit --filter Conformance` |
 | C# | `NagWindows/Nag.Core.Tests/Conformance.cs` | macOS/Linux: `TZ=America/New_York dotnet run --project NagWindows/Nag.Core.Tests` (Windows: see below) |
-| Kotlin | `NagAndroid/core/src/jvmTest/.../ConformanceTest.kt` | `./gradlew :core:jvmTest` in `NagAndroid` |
-| KMP prototype | `spikes/kmp-core` | see `spikes/kmp-core/README.md` |
+| Kotlin | `shared/core/src/jvmTest/.../ConformanceTest.kt` | `./gradlew :core:jvmTest` in `shared` |
 
 C# reads wall-clock times in the process's local zone. Its runner skips zoned files unless the local zone
 matches `zone`, and says so. Setting `NAG_REQUIRE_CONFORMANCE=1` turns those skips into failures, as CI does.

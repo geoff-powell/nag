@@ -7,7 +7,7 @@ Nag uses Compose Multiplatform and Material 3, with dynamic color on Android 12 
 Use JDK 21 and the Android SDK with platform 36. Set `ANDROID_HOME` or configure the SDK path in Android Studio. Open `NagAndroid` in Android Studio, or run the following from that directory.
 
 ```sh
-./gradlew :core:jvmTest :app:lintDebug :app:assembleDebug
+./gradlew :shared:core:jvmTest :app:lintDebug :app:assembleDebug
 ./gradlew :app:installDebug
 adb shell am start -n com.greenmiststudios.nag/.MainActivity
 ```
@@ -54,7 +54,7 @@ Android uses checkboxes for completion and reopening, a snackbar for in-app Undo
 
 ## Shared core and iOS gaps
 
-- `core/src/commonMain` owns recurrence, completion, work sessions, snooze limits, escalation and quiet hours. The app and notification receiver use those same rules. The module currently builds a JVM target for Android and its tests. Swift and .NET integration and cross-client conformance remain part of [issue #41](https://github.com/geoff-powell/nag/issues/41).
+- The rules live in the Kotlin Multiplatform module in [`../shared`](../shared/README.md), which this build includes with `includeBuild("../shared")`. Its `commonMain` owns recurrence, completion, work sessions, snooze limits, escalation, quiet hours, `nag://` link parsing and sharing, status and schedule descriptions, reminder and notification-action decisions, and app-lock selection. The app keeps Android adapters (alarms, notifications, storage, device policy) and turns the shared descriptions into English text. Swift and C# keep their own cores. The shared [conformance fixtures](../fixtures/core-conformance/README.md) check that all three agree ([ADR 0001](../docs/adr/0001-shared-core-logic.md)).
 - Android keeps nags and quiet hours on the device. iCloud sync, NFC/QR proof, and step-count unlocks are outside the Android scope.
 - Android accepts the Nag list, editor, detail and add routes, including source/ID updates. The lock and unlock routes open the Locks screen. The scan route shows an availability message. Android uses notification settings in place of the iOS Focus override and has no AlarmKit equivalent in this implementation.
 - The custom schedule editor supports independent weekdays for each time. Nag links can carry one weekday set, so sharing a schedule with different weekdays for different times is unavailable. Android has in-app completion undo and archiving. Live Activities, Shortcuts, and the Apple completion history are unavailable.
