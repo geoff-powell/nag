@@ -41,7 +41,7 @@ extension MCPHTTPHandler {
             return register(request)
         case Self.authorizePath:
             switch request.method {
-            case "GET": return authorize(request.query)
+            case "GET": return authorize(request)
             case "POST": return approve(request)
             default: return .text(405, "Use GET or POST.", headers: ["Allow": "GET, POST"])
             }
@@ -82,10 +82,13 @@ extension MCPHTTPHandler {
         guard case .array(let values) = metadata["redirect_uris"], !values.isEmpty else {
             return Self.oauthError("invalid_redirect_uri", "redirect_uris needs at least one URI.")
         }
+        guard values.count <= MCPOAuth.maxRedirectURIs else {
+            return Self.oauthError("invalid_redirect_uri", "Register at most \(MCPOAuth.maxRedirectURIs) redirect URIs.")
+        }
         var redirectURIs: [String] = []
         for value in values {
-            guard let uri = value.stringValue, Self.isAllowedRedirectURI(uri) else {
-                return Self.oauthError("invalid_redirect_uri", "Redirect URIs must be https, or http on localhost, without a fragment.")
+            guard let uri = value.stringValue, uri.utf8.count <= MCPOAuth.maxRedirectURILength, Self.isAllowedRedirectURI(uri) else {
+                return Self.oauthError("invalid_redirect_uri", "Redirect URIs must be https, or http on localhost, without a fragment, and at most \(MCPOAuth.maxRedirectURILength) bytes.")
             }
             redirectURIs.append(uri)
         }
@@ -93,12 +96,8 @@ extension MCPHTTPHandler {
             .map { String($0.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.maxClientNameLength)) }
             .flatMap { $0.isEmpty ? nil : $0 }
 
-        guard let client = oauth.register(name: name, redirectURIs: redirectURIs) else {
-            return .json(503, [
-                "error": "temporarily_unavailable",
-                "error_description": "Too many apps are waiting to connect. Try again in a few minutes.",
-            ])
-        }
+        // Nothing is stored: the client ID carries the metadata, signed, so registering can't fill anything up.
+        let client = oauth.register(name: name, redirectURIs: redirectURIs)
         var body: [String: JSONValue] = [
             "client_id": .string(client.id),
             "client_id_issued_at": .int(Int(client.issued.timeIntervalSince1970)),
@@ -141,7 +140,7 @@ extension MCPHTTPHandler {
         case invalid(HTTPResponse)
     }
 
-    private func validate(_ parameters: [String: String]) -> Validation {
+    private func validate(_ parameters: [String: String], for request: HTTPRequest) -> Validation {
         guard let clientID = parameters["client_id"], let client = oauth.client(clientID) else {
             return .invalid(Self.page(400, title: "Can't connect", message: "This app isn't registered with Nag. Try adding the connector again."))
         }
@@ -155,6 +154,10 @@ extension MCPHTTPHandler {
         guard let challenge = parameters["code_challenge"], !challenge.isEmpty, parameters["code_challenge_method"] == "S256" else {
             return .invalid(Self.redirect(redirectURI, ["error": "invalid_request", "error_description": "PKCE with S256 is required.", "state": state]))
         }
+        // Tokens are only good for Nag, so a request naming another resource is refused (RFC 8707).
+        if let resource = parameters["resource"], resource != baseURL(for: request) + Self.path {
+            return .invalid(Self.redirect(redirectURI, ["error": "invalid_target", "error_description": "resource must be this server's MCP endpoint.", "state": state]))
+        }
         let names = ["response_type", "client_id", "redirect_uri", "code_challenge", "code_challenge_method", "state", "resource", "scope"]
         return .valid(AuthorizationRequest(
             client: client,
@@ -166,8 +169,8 @@ extension MCPHTTPHandler {
         ))
     }
 
-    private func authorize(_ parameters: [String: String]) -> HTTPResponse {
-        switch validate(parameters) {
+    private func authorize(_ request: HTTPRequest) -> HTTPResponse {
+        switch validate(request.query, for: request) {
         case .invalid(let response): response
         case .valid(let authorization): Self.approvalPage(authorization, error: nil)
         }
@@ -181,19 +184,26 @@ extension MCPHTTPHandler {
         }
         let form = HTTPRequest.formDecode(String(decoding: request.body, as: UTF8.self))
         let authorization: AuthorizationRequest
-        switch validate(form) {
+        switch validate(form, for: request) {
         case .invalid(let response): return response
         case .valid(let valid): authorization = valid
         }
         guard form["action"] == "allow" else {
             return Self.redirect(authorization.redirectURI, ["error": "access_denied", "state": authorization.state])
         }
-        if oauth.isLockedOut() {
-            return Self.page(429, title: "Too many tries", message: "Too many wrong connection codes. Wait 15 minutes, or rotate the connection code in Nag (Settings, AI assistants, New token), then try again.")
-        }
+        // The code is checked first, so a right one always works. Wrong ones are counted, and once there are
+        // too many they get the lockout page instead of another try. The code is a 256-bit random token, so
+        // this only slows guessing down; it can't be what keeps Nag safe, and it mustn't let a stranger lock
+        // the owner out.
         guard Self.matches(form["connection_code"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "", token: token) else {
+            if oauth.isLockedOut() {
+                return Self.page(429, title: "Too many tries", message: "Too many wrong connection codes. Wait 15 minutes, or rotate the connection code in Nag (Settings, AI assistants, New token), then try again.")
+            }
             oauth.recordFailure()
             return Self.approvalPage(authorization, error: "That connection code isn’t right.", status: 401)
+        }
+        guard oauth.canGrant(clientID: authorization.client.id) else {
+            return Self.approvalPage(authorization, error: "Too many apps are connected. Disconnect one in Nag’s Settings, under AI assistants, then try again.", status: 409)
         }
         let code = oauth.issueCode(
             clientID: authorization.client.id,
@@ -234,7 +244,7 @@ extension MCPHTTPHandler {
             parameters = HTTPRequest.formDecode(String(decoding: request.body, as: UTF8.self))
         }
         let clientID = parameters["client_id"]
-        if let clientID, oauth.client(clientID) == nil {
+        if let clientID, !oauth.isKnownClient(clientID) {
             return Self.oauthError("invalid_client", "Unknown client.")
         }
 
@@ -247,12 +257,12 @@ extension MCPHTTPHandler {
             guard let clientID, let redirectURI = parameters["redirect_uri"] else {
                 return Self.oauthError("invalid_request", "client_id and redirect_uri are required.")
             }
-            result = oauth.exchange(code: code, verifier: verifier, clientID: clientID, redirectURI: redirectURI)
+            result = oauth.exchange(code: code, verifier: verifier, clientID: clientID, redirectURI: redirectURI, resource: parameters["resource"])
         case "refresh_token":
             guard let refreshToken = parameters["refresh_token"] else {
                 return Self.oauthError("invalid_request", "refresh_token is required.")
             }
-            result = oauth.refresh(refreshToken, clientID: clientID)
+            result = oauth.refresh(refreshToken, clientID: clientID, resource: parameters["resource"])
         case nil:
             return Self.oauthError("invalid_request", "grant_type is required.")
         default:
@@ -279,13 +289,14 @@ extension MCPHTTPHandler {
 
     private static func approvalPage(_ authorization: AuthorizationRequest, error: String?, status: Int = 200) -> HTTPResponse {
         let name = escape(authorization.client.name ?? "An app")
+        let destination = URLComponents(string: authorization.redirectURI)?.host.map { "It will send you back to <strong>\(escape($0))</strong>." } ?? ""
         let hidden = authorization.fields.sorted { $0.key < $1.key }
             .map { "<input type=\"hidden\" name=\"\(escape($0.key))\" value=\"\(escape($0.value))\">" }
             .joined(separator: "\n")
         let errorHTML = error.map { "<p class=\"error\" role=\"alert\">\(escape($0))</p>" } ?? ""
         let content = """
             <h1>Connect \(name) to Nag</h1>
-            <p>\(name) will be able to add, list, finish and snooze your nags, and read and change your task lists.</p>
+            <p>\(name) will be able to add, list, finish and snooze your nags, and read and change your task lists. \(destination)</p>
             <form method="post" action="\(authorizePath)">
             \(hidden)
             <label for="code">Connection code</label>
@@ -293,8 +304,8 @@ extension MCPHTTPHandler {
             <p class="hint">The token in Nag’s Settings on your Mac, under AI assistants.</p>
             \(errorHTML)
             <div class="buttons">
-            <button type="submit" name="action" value="deny">Deny</button>
             <button type="submit" name="action" value="allow" class="primary">Allow</button>
+            <button type="submit" name="action" value="deny">Deny</button>
             </div>
             </form>
             """
@@ -322,7 +333,7 @@ extension MCPHTTPHandler {
             input[type=password] { width: 100%; box-sizing: border-box; font: inherit; padding: 0.5rem; margin-top: 0.4rem; }
             .hint { color: GrayText; font-size: 0.9rem; margin-top: 0.4rem; }
             .error { color: #d70015; }
-            .buttons { display: flex; gap: 0.75rem; justify-content: flex-end; margin-top: 1.5rem; }
+            .buttons { display: flex; flex-direction: row-reverse; gap: 0.75rem; justify-content: flex-start; margin-top: 1.5rem; }
             button { font: inherit; padding: 0.5rem 1.25rem; }
             .primary { font-weight: 600; }
             </style>

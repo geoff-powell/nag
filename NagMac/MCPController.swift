@@ -50,7 +50,11 @@ final class MCPController {
         allowsNetwork = defaults.bool(forKey: Key.allowsNetwork)
         let savedPort = defaults.integer(forKey: Key.port)
         port = Self.portRange.contains(savedPort) ? savedPort : Self.defaultPort
-        publicURL = defaults.string(forKey: Key.publicURL) ?? ""
+        if case .success(let saved) = Self.normalizePublicURL(defaults.string(forKey: Key.publicURL) ?? "") {
+            publicURL = saved
+        } else {
+            publicURL = ""
+        }
         oauth = MCPOAuth(store: DefaultsOAuthStore(defaults: defaults, key: Key.oauth))
         if let saved = defaults.string(forKey: Key.token), !saved.isEmpty {
             token = saved
@@ -88,15 +92,60 @@ final class MCPController {
         restart()
     }
 
-    func setPublicURL(_ url: String) {
-        let url = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard url != publicURL else { return }
-        publicURL = url
-        defaults.set(url, forKey: Key.publicURL)
-        restart()
+    /// Saves the Public URL after normalizing it. Returns an error message, and saves nothing, when it isn't valid.
+    @discardableResult
+    func setPublicURL(_ url: String) -> String? {
+        switch Self.normalizePublicURL(url) {
+        case .failure(let error):
+            return error.message
+        case .success(let normalized):
+            guard normalized != publicURL else { return nil }
+            publicURL = normalized
+            defaults.set(normalized, forKey: Key.publicURL)
+            restart()
+            return nil
+        }
     }
 
-    /// Replaces the token. Clients using the old one stop working; apps connected with OAuth stay connected.
+    struct PublicURLError: Error {
+        let message: String
+    }
+
+    /// Turns what was typed into the address connectors use: `scheme://host[:port][/prefix]` with no
+    /// trailing slash, no `/mcp` and no query or fragment. Empty stays empty. http is only for this Mac.
+    nonisolated static func normalizePublicURL(_ raw: String) -> Result<String, PublicURLError> {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return .success("") }
+        guard var parts = URLComponents(string: trimmed),
+              let scheme = parts.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = parts.host?.lowercased(), !host.isEmpty
+        else { return .failure(.init(message: "Enter a full address such as https://nag.example.com.")) }
+        guard parts.user == nil, parts.password == nil else {
+            return .failure(.init(message: "Leave out the user name and password."))
+        }
+        guard parts.query == nil, parts.fragment == nil else {
+            return .failure(.init(message: "Leave out anything after ? or #."))
+        }
+        let isLocal = host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]"
+        guard scheme == "https" || isLocal else {
+            return .failure(.init(message: "Use an https address. http only works for localhost."))
+        }
+        var path = parts.path
+        while path.hasSuffix("/") { path.removeLast() }
+        if path.lowercased().hasSuffix(MCPHTTPHandler.path) { path.removeLast(MCPHTTPHandler.path.count) }
+        while path.hasSuffix("/") { path.removeLast() }
+        parts.scheme = scheme
+        parts.host = host
+        parts.path = path
+        guard let result = parts.string else {
+            return .failure(.init(message: "Enter a full address such as https://nag.example.com."))
+        }
+        return .success(result)
+    }
+
+    /// Replaces the token. Clients using the old one stop working. Apps connected with OAuth keep their own
+    /// credentials and stay connected, so rotating the token after sharing it doesn't sign them out; use
+    /// Disconnect all for that.
     func regenerateToken() {
         token = MCPHTTPHandler.newToken()
         defaults.set(token, forKey: Key.token)
@@ -104,9 +153,29 @@ final class MCPController {
         restart()
     }
 
+    /// Bumped on every restart, so a restart waiting on the old listener gives way to a newer one.
+    @ObservationIgnored private var generation = 0
+
     private func restart() {
-        server?.stop()
+        generation += 1
+        let current = generation
+        let old = server
         server = nil
+        guard let old else {
+            launch()
+            return
+        }
+        status = .starting
+        // Wait for the old listener to release its port before binding it again.
+        old.stop { [weak self] in
+            Task { @MainActor in
+                guard let self, self.generation == current else { return }
+                self.launch()
+            }
+        }
+    }
+
+    private func launch() {
         guard isEnabled else {
             status = .off
             return
@@ -156,9 +225,7 @@ final class MCPController {
 
     /// What to add as a custom connector in Claude or ChatGPT, or `nil` without a public URL.
     var connectorURL: String? {
-        var base = publicURL
-        while base.hasSuffix("/") { base.removeLast() }
-        return base.isEmpty ? nil : base + MCPHTTPHandler.path
+        publicURL.isEmpty ? nil : publicURL + MCPHTTPHandler.path
     }
 
     /// Where clients connect.

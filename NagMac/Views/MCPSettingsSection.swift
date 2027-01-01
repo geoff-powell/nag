@@ -7,7 +7,13 @@ struct MCPSettingsSection: View {
     @State private var showsToken = false
     @State private var copied: String?
     @State private var publicURL = ""
+    @State private var publicURLError: String?
     @FocusState private var editsPublicURL: Bool
+
+    private func savePublicURL() {
+        publicURLError = mcp.setPublicURL(publicURL)
+        if publicURLError == nil { publicURL = mcp.publicURL }
+    }
 
     var body: some View {
         Section {
@@ -43,7 +49,7 @@ struct MCPSettingsSection: View {
                         Button(showsToken ? "Hide" : "Show") { showsToken.toggle() }
                         copyButton("Copy", mcp.token)
                         Button("New token") { mcp.regenerateToken() }
-                            .help("Clients using the current token stop working")
+                            .help("Clients using the current token stop working. Apps connected with OAuth stay connected; use Disconnect all to sign them out.")
                     }
                 }
                 LabeledContent("Claude Code") {
@@ -52,10 +58,13 @@ struct MCPSettingsSection: View {
                 VStack(alignment: .leading) {
                     TextField("Public URL", text: $publicURL, prompt: Text("https://nag.example.com"))
                         .focused($editsPublicURL)
-                        .onSubmit { mcp.setPublicURL(publicURL) }
+                        .onSubmit(savePublicURL)
                         .onChange(of: editsPublicURL) { _, editing in
-                            if !editing { mcp.setPublicURL(publicURL) }
+                            if !editing { savePublicURL() }
                         }
+                    if let publicURLError {
+                        Text(publicURLError).font(.caption).foregroundStyle(.red)
+                    }
                     Text("""
                         For connectors in Claude and ChatGPT, including on iPhone, reach this Mac through an HTTPS \
                         tunnel such as “cloudflared tunnel --url http://localhost:\(String(mcp.port))” or Tailscale \

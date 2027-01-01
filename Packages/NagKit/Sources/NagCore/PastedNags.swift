@@ -27,14 +27,32 @@ public struct PastedNags: Hashable, Sendable {
         self.problems = problems
     }
 
+    /// The most text of a paste that is read, so a huge or malformed reply can't stall the parser.
+    public static let maxBytes = 256 * 1024
+
     public init(text: String, now: Date, calendar: Calendar) {
-        for link in Self.links(in: text) {
-            guard let url = URL(string: link) else { continue }
-            add(Result { () throws(NagRequestError) in try NagRequest(url: url, now: now, calendar: calendar) })
+        var bytes = Array(text.utf8)
+        if bytes.count > Self.maxBytes {
+            bytes.removeLast(bytes.count - Self.maxBytes)
+            problems.append("Only the first \(Self.maxBytes / 1024) KB was read.")
         }
-        for object in Self.jsonObjects(in: text) {
-            add(Result { () throws(NagRequestError) in try Self.request(object, now: now, calendar: calendar) })
+        // Links and JSON in the order they appear; a link inside a JSON string is part of that JSON.
+        var cursor = 0
+        func addLinks(upTo end: Int) {
+            let gap = String(decoding: bytes[cursor..<end], as: UTF8.self)
+            for link in Self.links(in: gap) {
+                guard let url = URL(string: link) else { continue }
+                add(Result { () throws(NagRequestError) in try NagRequest(url: url, now: now, calendar: calendar) })
+            }
         }
+        for span in Self.jsonSpans(in: bytes) {
+            addLinks(upTo: span.range.lowerBound)
+            cursor = span.range.upperBound
+            for object in span.objects {
+                add(Result { () throws(NagRequestError) in try Self.request(object, now: now, calendar: calendar) })
+            }
+        }
+        addLinks(upTo: bytes.count)
         if requests.count > Self.limit {
             problems.append("Only the first \(Self.limit) nags were read.")
             requests.removeLast(requests.count - Self.limit)
@@ -46,12 +64,22 @@ public struct PastedNags: Hashable, Sendable {
         case .success(let request):
             if request.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 problems.append(NagRequestError.missingTitle.localizedDescription)
-            } else if !requests.contains(request) {
+            } else if !requests.contains(where: { Self.sameNag($0, request) }) {
                 requests.append(request)
             }
         case .failure(let error):
             problems.append(error.localizedDescription)
         }
+    }
+
+    /// Equal apart from the ids each parsed schedule time is given.
+    private static func sameNag(_ a: NagRequest, _ b: NagRequest) -> Bool {
+        func withoutIDs(_ request: NagRequest) -> NagRequest {
+            var copy = request
+            copy.times = copy.times?.map { NagTime(id: UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)), minute: $0.minute, weekdays: $0.weekdays) }
+            return copy
+        }
+        return withoutIDs(a) == withoutIDs(b)
     }
 
     // MARK: - Links
@@ -68,59 +96,64 @@ public struct PastedNags: Hashable, Sendable {
 
     // MARK: - JSON
 
-    /// Every nag-shaped object in the text's JSON: each top-level value that parses, found by trying from
-    /// each `{` or `[` that isn't inside one already read.
-    static func jsonObjects(in text: String) -> [[String: Value]] {
-        let characters = Array(text.utf8)
-        var objects: [[String: Value]] = []
+    /// Where JSON that parses sits in the text, and the nag-shaped objects in it, in order. Each top-level
+    /// value is found by trying from each `{` or `[` that isn't inside one already read.
+    static func jsonSpans(in characters: [UInt8]) -> [(range: Range<Int>, objects: [[String: Value]])] {
+        let ends = bracketEnds(characters)
+        // Decoding a span that fails re-reads its inner spans, so the total work is capped.
+        var budget = 4 * maxBytes
+        var spans: [(range: Range<Int>, objects: [[String: Value]])] = []
         var index = 0
         while index < characters.count {
-            let byte = characters[index]
-            guard byte == UInt8(ascii: "{") || byte == UInt8(ascii: "["),
-                  let end = matchingEnd(characters, from: index),
-                  let value = try? JSONDecoder().decode(Value.self, from: Data(characters[index...end]))
-            else {
+            guard let end = ends[index], end - index < budget else {
                 index += 1
                 continue
             }
-            objects += nags(in: value)
+            budget -= end - index + 1
+            guard let value = try? JSONDecoder().decode(Value.self, from: Data(characters[index...end])) else {
+                index += 1
+                continue
+            }
+            spans.append((index..<end + 1, nags(in: value)))
             index = end + 1
         }
-        return objects
+        return spans
     }
 
-    /// The index of the bracket that closes the one at `start`, skipping brackets inside strings.
-    private static func matchingEnd(_ characters: [UInt8], from start: Int) -> Int? {
-        var depth = 0
+    /// For each `{` or `[`, the index of the bracket that closes it, in one pass. Brackets inside strings
+    /// are skipped, and a string ends at a line break, since JSON strings can't span one.
+    private static func bracketEnds(_ characters: [UInt8]) -> [Int: Int] {
+        var ends: [Int: Int] = [:]
+        var open: [Int] = []
         var inString = false
         var escaped = false
-        for index in start..<characters.count {
-            let byte = characters[index]
+        for (index, byte) in characters.enumerated() {
             if inString {
                 if escaped { escaped = false }
                 else if byte == UInt8(ascii: "\\") { escaped = true }
-                else if byte == UInt8(ascii: "\"") { inString = false }
+                else if byte == UInt8(ascii: "\"") || byte == UInt8(ascii: "\n") { inString = false }
                 continue
             }
             switch byte {
             case UInt8(ascii: "\""): inString = true
-            case UInt8(ascii: "{"), UInt8(ascii: "["): depth += 1
+            case UInt8(ascii: "{"), UInt8(ascii: "["): open.append(index)
             case UInt8(ascii: "}"), UInt8(ascii: "]"):
-                depth -= 1
-                if depth == 0 { return index }
+                if let start = open.popLast() { ends[start] = index }
             default: break
             }
         }
-        return nil
+        return ends
     }
 
-    private static func nags(in value: Value) -> [[String: Value]] {
+    /// Objects in a `nags` list are nags even without a title, so the missing title is reported; elsewhere
+    /// an object without one is just unrelated JSON.
+    private static func nags(in value: Value, listed: Bool = false) -> [[String: Value]] {
         switch value {
         case .array(let items):
-            return items.flatMap(nags)
+            return items.flatMap { nags(in: $0, listed: listed) }
         case .object(let fields):
-            if let list = fields["nags"] { return nags(in: list) }
-            return fields["title"] == nil ? [] : [fields]
+            if let list = fields["nags"] { return nags(in: list, listed: true) }
+            return listed || fields["title"] != nil ? [fields] : []
         default:
             return []
         }
@@ -131,6 +164,10 @@ public struct PastedNags: Hashable, Sendable {
         for (name, value) in fields {
             guard let parameter = argumentParameters[name.lowercased()] else { continue }
             if case .null = value { continue }
+            // An empty list would read as left out, and then default to every day or start now.
+            if case .array(let items) = value, items.isEmpty {
+                throw .invalidValue(parameter: name, value: "[]")
+            }
             guard let text = value.text else {
                 throw .invalidValue(parameter: name, value: "\(value)")
             }

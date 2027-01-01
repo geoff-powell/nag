@@ -69,6 +69,48 @@ struct PastedNagsTests {
         }
     }
 
+    @Test func aLinkInsideJSONIsNotANagOfItsOwn() {
+        let pasted = read(#"{"title": "A", "notes": "See nag://add?title=Example"}"#)
+        #expect(pasted.requests.map(\.title) == ["A"])
+    }
+
+    @Test func linksAndJSONAreReadInDocumentOrder() {
+        let pasted = read(#"{"title": "A", "external_id": "a"} nag://add?title=B {"title": "A2", "external_id": "a"}"#)
+        #expect(pasted.requests.map(\.title) == ["A", "B", "A2"])
+    }
+
+    @Test func identicalCustomSchedulesAreReadOnce() {
+        let pasted = read(#"[{"title": "Pills", "times": ["09:00"]}, {"title": "Pills", "times": ["09:00"]}]"#)
+        #expect(pasted.requests.count == 1)
+    }
+
+    @Test func aListedNagWithoutATitleIsReported() {
+        let pasted = read(#"{"nags": [{"notes": "x"}, {"title": "Ok"}]}"#)
+        #expect(pasted.requests.map(\.title) == ["Ok"])
+        #expect(pasted.problems == ["A nag needs a title."])
+        #expect(read(#"{"notes": "unrelated"}"#).isEmpty)
+    }
+
+    @Test func emptyListsAreInvalidNotOmitted() {
+        for json in [#"{"title": "A", "days": []}"#, #"{"title": "A", "times": []}"#] {
+            let pasted = read(json)
+            #expect(pasted.requests.isEmpty, "\(json)")
+            #expect(pasted.problems.count == 1, "\(json)")
+        }
+    }
+
+    @Test func hugeDelaysAreInvalidNotATrap() {
+        let pasted = read(#"{"title": "A", "start_in": "1000000000000000000d"}"#)
+        #expect(pasted.requests.isEmpty)
+        #expect(pasted.problems.count == 1)
+    }
+
+    @Test func longMalformedTextIsBoundedAndReported() {
+        let pasted = read(String(repeating: "[", count: 400_000))
+        #expect(pasted.requests.isEmpty)
+        #expect(pasted.problems == ["Only the first 256 KB was read."])
+    }
+
     @Test func nullAndUnknownFieldsAreIgnored() {
         let pasted = read(#"{"title": "A", "start": null, "foo": {}}"#)
         #expect(pasted.requests.map(\.title) == ["A"])

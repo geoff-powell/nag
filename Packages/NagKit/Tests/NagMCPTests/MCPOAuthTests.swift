@@ -179,6 +179,9 @@ struct MCPOAuthTests {
             #expect(String(decoding: response.body, as: UTF8.self).contains("isn’t right"))
         }
         fields["connection_code"] = token
+        // A right code gets through even while wrong ones are being refused.
+        #expect(postForm("/oauth/authorize", fields, to: handler).status == 302)
+        fields["connection_code"] = "wrong"
         let locked = postForm("/oauth/authorize", fields, to: handler)
         #expect(locked.status == 429)
         #expect(locked.headers["Location"] == nil)
@@ -192,10 +195,9 @@ struct MCPOAuthTests {
         fields["action"] = "allow"
         fields["connection_code"] = "wrong"
         for _ in 0..<5 { _ = postForm("/oauth/authorize", fields, to: handler) }
-        fields["connection_code"] = token
         #expect(postForm("/oauth/authorize", fields, to: handler).status == 429)
         clock.advance(15 * 60 + 1)
-        #expect(postForm("/oauth/authorize", fields, to: handler).status == 302)
+        #expect(postForm("/oauth/authorize", fields, to: handler).status == 401)
     }
 
     @Test func allowAndDeny() throws {
@@ -298,10 +300,9 @@ struct MCPOAuthTests {
         fields["action"] = "allow"
         fields["connection_code"] = "wrong"
         for _ in 0..<5 { _ = postForm("/oauth/authorize", fields, to: handler) }
-        fields["connection_code"] = token
         #expect(postForm("/oauth/authorize", fields, to: handler).status == 429)
         oauth.resetFailures()
-        #expect(postForm("/oauth/authorize", fields, to: handler).status == 302)
+        #expect(postForm("/oauth/authorize", fields, to: handler).status == 401)
     }
 
     @Test func lockoutIsSharedAcrossClients() throws {
@@ -314,24 +315,135 @@ struct MCPOAuthTests {
         }
         var fields = authorization(try clientID(handler))
         fields["action"] = "allow"
-        fields["connection_code"] = token
+        fields["connection_code"] = "wrong"
         #expect(postForm("/oauth/authorize", fields, to: handler).status == 429)
+        fields["connection_code"] = token
+        #expect(postForm("/oauth/authorize", fields, to: handler).status == 302)
     }
 
-    @Test func registrationDoesNotEvictFreshClients() throws {
-        let clock = Clock()
-        let oauth = MCPOAuth(store: store, now: { clock.now })
+    @Test func clientIDsAreSignedAndStoreNothing() throws {
+        let oauth = MCPOAuth(store: store)
         let handler = handler(oauth: oauth)
-        let first = try clientID(handler)
-        for _ in 1..<MCPOAuth.maxClients { #expect(register(with: handler).status == 201) }
-        let refused = register(with: handler)
-        #expect(refused.status == 503)
-        #expect(JSONValue.decode(refused.body)?["error"] == "temporarily_unavailable")
-        #expect(oauth.client(first) != nil)
+        let id = try clientID(handler)
+        #expect(oauth.client(id)?.name == "Claude")
+        #expect(oauth.client(id)?.redirectURIs == [redirect])
+        #expect(store.load()?.grants.isEmpty == true)
 
-        clock.advance(MCPOAuth.codeLifetime + 1)
-        #expect(register(with: handler).status == 201)
-        #expect(oauth.client(first) == nil)
+        // Another server's secret, a changed payload and a changed signature are all refused.
+        #expect(MCPOAuth(store: MCPOAuthMemoryStore()).client(id) == nil)
+        let parts = id.split(separator: ".").map(String.init)
+        let forged = MCPOAuth.base64URL(Data(#"{"n":"Claude","r":["https://evil.example/cb"],"i":1}"#.utf8))
+        #expect(oauth.client(forged + "." + parts[1]) == nil)
+        #expect(oauth.client(parts[0] + "." + String(parts[1].reversed())) == nil)
+        #expect(oauth.client(parts[0]) == nil)
+        #expect(oauth.client("nope") == nil)
+
+        // The secret is saved, so IDs still verify after a restart.
+        #expect(MCPOAuth(store: store).client(id) != nil)
+    }
+
+    @Test func savedStateFromBeforeSignedIDsStillLoads() throws {
+        let old = Data(#"{"clients":[],"grants":[]}"#.utf8)
+        let state = try JSONDecoder().decode(MCPOAuth.State.self, from: old)
+        #expect(state.secret.isEmpty)
+        let oauth = MCPOAuth(store: MCPOAuthMemoryStore(state))
+        #expect(oauth.client(oauth.register(name: nil, redirectURIs: [redirect]).id) != nil)
+    }
+
+    @Test func registrationRejectsOversizeMetadata() {
+        let handler = handler()
+        let long = "https://claude.ai/" + String(repeating: "a", count: MCPOAuth.maxRedirectURILength)
+        let tooLong = register([long], with: handler)
+        #expect(tooLong.status == 400)
+        #expect(JSONValue.decode(tooLong.body)?["error"] == "invalid_redirect_uri")
+        let many = (0...MCPOAuth.maxRedirectURIs).map { "https://claude.ai/cb\($0)" }
+        #expect(register(many, with: handler).status == 400)
+        #expect(register(Array(many.prefix(MCPOAuth.maxRedirectURIs)), with: handler).status == 201)
+        let body = JSONValue.decode(register(name: String(repeating: "n", count: 500), with: handler).body)
+        #expect(body?["client_name"]?.stringValue?.count == MCPHTTPHandler.maxClientNameLength)
+    }
+
+    @Test func registeringManyClientsNeverRefuses() throws {
+        let handler = handler()
+        for _ in 0..<200 { #expect(register(with: handler).status == 201) }
+        #expect(store.load()?.grants.isEmpty == true)
+    }
+
+    @Test func aNewAppIsRefusedAtTheGrantLimitButAReauthorizationReplaces() throws {
+        let oauth = MCPOAuth(store: store)
+        let handler = handler(oauth: oauth)
+        var first: String?
+        for index in 0..<MCPOAuth.maxGrants {
+            let id = try #require(JSONValue.decode(register(name: "App \(index)", with: handler).body)?["client_id"]?.stringValue)
+            first = first ?? id
+            let code = try code(id, with: handler)
+            #expect(exchange(["grant_type": "authorization_code", "code": code, "code_verifier": verifier, "client_id": id, "redirect_uri": redirect], with: handler).0.status == 200)
+        }
+        #expect(oauth.grants.count == MCPOAuth.maxGrants)
+
+        var fields = authorization(try clientID(handler))
+        fields["action"] = "allow"
+        fields["connection_code"] = token
+        let refused = postForm("/oauth/authorize", fields, to: handler)
+        #expect(refused.status == 409)
+        #expect(String(decoding: refused.body, as: UTF8.self).contains("Disconnect one in Nag"))
+        #expect(oauth.grants.count == MCPOAuth.maxGrants)
+
+        let again = try code(try #require(first), with: handler)
+        let fresh = exchange(["grant_type": "authorization_code", "code": again, "code_verifier": verifier, "client_id": try #require(first), "redirect_uri": redirect], with: handler)
+        #expect(fresh.0.status == 200)
+        #expect(oauth.grants.count == MCPOAuth.maxGrants)
+        #expect(oauth.grants.filter { $0.clientID == first }.count == 1)
+    }
+
+    @Test func reusingASpentRefreshTokenRevokesTheGrant() throws {
+        let oauth = MCPOAuth(store: store)
+        let handler = handler(oauth: oauth)
+        let (_, refresh, clientID) = try tokens(with: handler)
+        let (_, body) = exchange(["grant_type": "refresh_token", "refresh_token": refresh, "client_id": clientID], with: handler)
+        let newAccess = try #require(body?["access_token"]?.stringValue)
+        let newRefresh = try #require(body?["refresh_token"]?.stringValue)
+
+        #expect(exchange(["grant_type": "refresh_token", "refresh_token": refresh, "client_id": clientID], with: handler).1?["error"] == "invalid_grant")
+        #expect(oauth.grants.isEmpty)
+        #expect(initialize(newAccess, with: handler).status == 401)
+        #expect(exchange(["grant_type": "refresh_token", "refresh_token": newRefresh], with: handler).1?["error"] == "invalid_grant")
+    }
+
+    @Test func resourceIsValidatedWhenGiven() throws {
+        let handler = handler()
+        let clientID = try clientID(handler)
+        var wrong = authorization(clientID)
+        wrong["resource"] = "https://attacker.example/mcp"
+        let response = get("/oauth/authorize", query: wrong, from: handler)
+        #expect(response.status == 302)
+        #expect(query(response.headers["Location"])["error"] == "invalid_target")
+
+        var omitted = authorization(clientID)
+        omitted["resource"] = nil
+        #expect(get("/oauth/authorize", query: omitted, from: handler).status == 200)
+
+        // The token request can name a resource too; it has to be the approved one.
+        let code = try code(clientID, with: handler)
+        var fields = ["grant_type": "authorization_code", "code": code, "code_verifier": verifier, "client_id": clientID, "redirect_uri": redirect]
+        fields["resource"] = "https://attacker.example/mcp"
+        #expect(exchange(fields, with: handler).1?["error"] == "invalid_target")
+
+        let (_, refresh, refreshClient) = try tokens(with: handler)
+        let mismatch = exchange(["grant_type": "refresh_token", "refresh_token": refresh, "client_id": refreshClient, "resource": "https://attacker.example/mcp"], with: handler)
+        #expect(mismatch.1?["error"] == "invalid_target")
+        let match = exchange(["grant_type": "refresh_token", "refresh_token": refresh, "client_id": refreshClient, "resource": "https://nag.example.com/mcp"], with: handler)
+        #expect(match.0.status == 200)
+    }
+
+    @Test func consentPageShowsTheRedirectHostAndAllowComesFirst() throws {
+        let handler = handler()
+        let clientID = try clientID(handler)
+        let html = String(decoding: get("/oauth/authorize", query: authorization(clientID), from: handler).body, as: UTF8.self)
+        #expect(html.contains("It will send you back to <strong>claude.ai</strong>."))
+        let allow = try #require(html.range(of: "value=\"allow\""))
+        let deny = try #require(html.range(of: "value=\"deny\""))
+        #expect(allow.lowerBound < deny.lowerBound)
     }
 
     @Test func accessTokensAndTheStaticTokenBothWork() throws {
@@ -362,10 +474,11 @@ struct MCPOAuthTests {
         let newRefresh = try #require(body?["refresh_token"]?.stringValue)
         #expect(newRefresh != refresh)
 
-        #expect(exchange(["grant_type": "refresh_token", "refresh_token": refresh], with: handler).1?["error"] == "invalid_grant")
         #expect(initialize(access, with: handler).status == 401)
         #expect(initialize(newAccess, with: handler).status == 200)
         #expect(exchange(["grant_type": "refresh_token", "refresh_token": newRefresh], with: handler).0.status == 200)
+        // Replaying the spent token ends the grant; reuse is covered in reusingASpentRefreshTokenRevokesTheGrant.
+        #expect(exchange(["grant_type": "refresh_token", "refresh_token": refresh], with: handler).1?["error"] == "invalid_grant")
     }
 
     @Test func accessTokensExpire() throws {

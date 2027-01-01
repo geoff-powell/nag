@@ -23,6 +23,7 @@ public final class MCPHTTPServer: @unchecked Sendable {
     private let scope: Scope
     private let queue = DispatchQueue(label: "nag.mcp.http")
     private var listener: NWListener?
+    private var stopCompletions: [@Sendable () -> Void] = []
 
     /// - Parameter port: 0 picks a free port; `State.ready` says which.
     public init(handler: MCPHTTPHandler, port: UInt16, scope: Scope) {
@@ -49,7 +50,13 @@ public final class MCPHTTPServer: @unchecked Sendable {
                 switch state {
                 case .ready: onState(.ready(port: listener?.port?.rawValue ?? 0))
                 case .failed(let error): onState(.failed(Self.describe(error)))
-                case .cancelled: onState(.stopped)
+                case .cancelled:
+                    onState(.stopped)
+                    self.queue.async {
+                        let completions = self.stopCompletions
+                        self.stopCompletions = []
+                        completions.forEach { $0() }
+                    }
                 default: break
                 }
             }
@@ -62,9 +69,20 @@ public final class MCPHTTPServer: @unchecked Sendable {
     }
 
     public func stop() {
+        stop {}
+    }
+
+    /// Stops listening. `completion` is called on a private queue once the port is released, so a new
+    /// server can safely bind the same port.
+    public func stop(completion: @escaping @Sendable () -> Void) {
         queue.async { [self] in
-            listener?.cancel()
-            listener = nil
+            guard let listener else {
+                completion()
+                return
+            }
+            self.listener = nil
+            stopCompletions.append(completion)
+            listener.cancel()
         }
     }
 
