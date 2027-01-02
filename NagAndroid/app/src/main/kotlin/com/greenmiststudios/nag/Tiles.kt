@@ -65,7 +65,7 @@ class LockNowTile : TileService() {
             LockTileTap.Engage -> {
                 val failed = runCatching { lock.engage() }.getOrNull()
                 onStartListening()
-                // Send the user to Locks when Android refused some apps, so they see what happened.
+                // Open Locks when Android refused some apps; it lists which apps are paused.
                 if (failed == null || failed.isNotEmpty()) openLink("nag://locks")
             }
             LockTileTap.OpenLocks -> openLink("nag://locks")

@@ -146,6 +146,7 @@ class ReminderReceiver : BroadcastReceiver() {
         val command = ReminderCommand.of(intent.action)
         if (command == null) {
             Reminders.schedule(context)
+            OverdueNotification.update(context, store.read(), now)
             return
         }
         val data = intent.data ?: return

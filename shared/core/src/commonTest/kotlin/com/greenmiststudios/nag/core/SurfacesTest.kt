@@ -46,6 +46,17 @@ class SurfacesTest {
 
         assertNull(NagState(nags = listOf(nag("future", now + minute))).overdueFocus(now, utc))
         assertNull(NagState(nags = listOf(snoozed)).overdueFocus(now, utc))
+
+        val list = TaskList("list", "List", items = listOf(TaskItem("item", "Item", completedAt = now)))
+        assertNull(NagState(nags = listOf(older.copy(listId = "list")), lists = listOf(list)).overdueFocus(now, utc))
+    }
+
+    @Test
+    fun overdueEndsWithTheWindow() {
+        // 11:00–13:00 window; now is 12:00.
+        val windowed = nag("windowed", now - 60 * minute).copy(window = NagWindow(11 * 60, 13 * 60))
+        assertEquals(now + 60 * minute, windowed.overdueEnds(now, utc))
+        assertNull(nag("plain", now - minute).overdueEnds(now, utc))
     }
 
     @Test

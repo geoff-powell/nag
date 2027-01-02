@@ -12,6 +12,10 @@ fun NagState.overdueFocus(now: Long, zone: TimeZone): Nag? = nags
     .filterNot { nag -> nag.started?.let { it + nag.workMinutes * 60_000L > now } == true }
     .minByOrNull { it.due }
 
+/** When a windowed nag stops being overdue: the end of its current window. Null for nags without a window. */
+fun Nag.overdueEnds(now: Long, zone: TimeZone): Long? =
+    window?.instances(now, zone)?.firstOrNull { it.start <= now }?.end
+
 /** What tapping the Lock now tile does. The tile never turns a lock off. */
 enum class LockTileTap { Engage, OpenLocks }
 

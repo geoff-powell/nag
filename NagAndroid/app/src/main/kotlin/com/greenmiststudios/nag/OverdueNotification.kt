@@ -10,6 +10,7 @@ import com.greenmiststudios.nag.core.NagState
 import com.greenmiststudios.nag.core.NotificationAction
 import com.greenmiststudios.nag.core.ReminderCommand
 import com.greenmiststudios.nag.core.notificationActions
+import com.greenmiststudios.nag.core.overdueEnds
 import com.greenmiststudios.nag.core.overdueFocus
 import kotlinx.datetime.TimeZone
 
@@ -44,6 +45,7 @@ internal object OverdueNotification {
             .setUsesChronometer(true)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+        nag.overdueEnds(now, TimeZone.currentSystemDefault())?.let { notification.setTimeoutAfter(maxOf(it - now, 1)) }
         notificationActions(nag, list, now).forEach {
             when (it) {
                 NotificationAction.OpenList -> notification.addAction(0, "Open list", open)
