@@ -89,11 +89,13 @@ class MainActivity : ComponentActivity() {
         notificationAccess = getSystemService(NotificationManager::class.java).areNotificationsEnabled()
         exactAccess = Build.VERSION.SDK_INT < 31 || getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
         Reminders.schedule(this)
+        OverdueNotification.update(this, store.read())
     }
 
     private val requestNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         notificationAccess = getSystemService(NotificationManager::class.java).areNotificationsEnabled()
         Reminders.schedule(this)
+        OverdueNotification.update(this, store.read())
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

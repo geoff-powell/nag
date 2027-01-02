@@ -21,6 +21,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.ui.unit.dp
 import com.greenmiststudios.nag.core.AppLock
 import com.greenmiststudios.nag.core.LockApp
@@ -92,7 +94,13 @@ internal class AppLockSelection(initial: Set<String>) {
 @Composable
 internal fun AppLocks(controller: ManagedAppLock, managed: Boolean, openSettings: () -> Unit) {
     val selection = remember(controller) { AppLockSelection(controller.selection) }
+    val context = LocalContext.current
     var recorded by remember(controller) { mutableStateOf(controller.recorded) }
+    // The Lock now tile can turn the lock on while this page is open in the background.
+    LifecycleResumeEffect(controller) {
+        recorded = controller.recorded
+        onPauseOrDispose {}
+    }
     var message by remember { mutableStateOf<String?>(null) }
     val apps = remember(controller, managed) { if (managed) controller.availableApps() else emptyList() }
     fun changeLock() {
@@ -105,6 +113,7 @@ internal fun AppLocks(controller: ManagedAppLock, managed: Boolean, openSettings
             }
         }.getOrElse { it.message ?: "Android could not change the lock" }
         recorded = controller.recorded
+        refreshTiles(context)
     }
     AppLocksContent(managed, apps, selection.selected, recorded, message, ::changeLock,
         onSelect = { packageName, checked -> controller.select(selection.update(packageName, checked)) },
