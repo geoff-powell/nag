@@ -7,6 +7,9 @@ struct TaskEditorView: View {
 
     private let isNew: Bool
     private let original: NagTask?
+    private var onSave: (() -> Void)?
+    /// When set, Done hands the edited nag back instead of saving it, so the caller can hold it until later.
+    private var onStage: ((NagTask) -> Void)?
     @State private var task: NagTask
     @State private var startNow: Bool
     @State private var showMore = false
@@ -26,9 +29,16 @@ struct TaskEditorView: View {
         self.init(task: task ?? NagTask(title: ""), original: task, startNow: task == nil)
     }
 
-    /// Reviews a nag from a link before saving it.
-    init(draft: NagDraft) {
+    /// Reviews a nag from a link before saving it. `onSave` runs after it's saved.
+    init(draft: NagDraft, onSave: (() -> Void)? = nil) {
         self.init(task: draft.task, original: draft.original, startNow: false)
+        self.onSave = onSave
+    }
+
+    /// Edits a nag that isn't saved yet. Nothing is saved or deleted here; `onStage` gets the edited copy.
+    init(draft: NagDraft, onStage: @escaping (NagTask) -> Void) {
+        self.init(task: draft.task, original: draft.original, startNow: false)
+        self.onStage = onStage
     }
 
     private init(task: NagTask, original: NagTask?, startNow: Bool) {
@@ -181,7 +191,7 @@ struct TaskEditorView: View {
                     }
                 }
 
-                if !isNew {
+                if !isNew, onStage == nil {
                     Section {
                         Button(task.isArchived ? "Restore nag" : "Archive nag",
                                systemImage: task.isArchived ? "arrow.uturn.backward" : "archivebox") {
@@ -205,7 +215,7 @@ struct TaskEditorView: View {
                     Button("Cancel") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { save() }
+                    Button(onStage == nil ? "Save" : "Done") { save() }
                         .disabled(task.title.trimmingCharacters(in: .whitespaces).isEmpty || !task.hasValidSchedule)
                 }
             }
@@ -485,7 +495,13 @@ struct TaskEditorView: View {
             task.startAt = .now
         }
         task.alignStartToSchedule(previous: original, now: .now, calendar: model.calendar)
+        if let onStage {
+            onStage(task)
+            dismiss()
+            return
+        }
         model.saveTask(task)
+        onSave?()
         if #available(iOS 26, *), task.style.alarmMode != .off {
             Task {
                 await NagAlarmSync.requestAuthorizationIfNeeded()

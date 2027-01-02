@@ -221,19 +221,10 @@ public struct NagTools: Sendable {
         }
     }
 
-    /// MCP argument names, and the `nag://add` parameter each one maps to.
-    private static let createParameters = [
-        "title": "title", "notes": "notes", "start": "at", "start_in": "in", "repeat": "repeat",
-        "every_days": "every_days", "month_day": "month_day",
-        "times": "times", "days": "days", "interval_minutes": "every", "escalation": "escalation",
-        "snooze_minutes": "snooze", "max_snoozes": "snoozes", "break_through_focus": "focus",
-        "source": "source", "external_id": "id", "link": "link",
-    ]
-
     private func create(_ arguments: [String: JSONValue], clientName: String?) -> JSONValue {
         var parameters: [String: String] = [:]
         for (name, value) in arguments where !value.isNull {
-            guard let parameter = Self.createParameters[name] else { continue }
+            guard let parameter = PastedNags.argumentParameters[name] else { continue }
             guard let text = Self.text(value) else { return Self.failure("“\(name)” has the wrong type.") }
             parameters[parameter] = text
         }

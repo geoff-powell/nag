@@ -283,6 +283,12 @@ final class AppModel {
         return try state.draft(for: request, now: .now, calendar: calendar)
     }
 
+    /// Drafts for a pasted batch, with duplicate source items merged. See `NagState.drafts(for:now:calendar:)`.
+    func drafts(for requests: [NagRequest]) -> (drafts: [NagState.BatchDraft], failures: [(request: NagRequest, error: NagRequestError)]) {
+        reload()
+        return state.drafts(for: requests, now: .now, calendar: calendar)
+    }
+
     func duplicateTask(_ id: UUID) {
         guard let task = state.task(id) else { return }
         saveTask(task.duplicate(now: .now))

@@ -149,9 +149,16 @@ enum NagLink {
     /// "30m", "2h", "1h30m", "1d". A bare number is minutes.
     static func duration(_ raw: String) throws(NagRequestError) -> TimeInterval {
         let text = raw.lowercased().filter { !$0.isWhitespace }
-        if let minutes = Int(text), minutes >= 0 { return TimeInterval(minutes * 60) }
+        let invalid = NagRequestError.invalidValue(parameter: "delay", value: raw)
+        // About 100 years, far past any real delay, so the arithmetic below can't overflow.
+        let maximum = 3_153_600_000
+        if let minutes = Int(text), minutes >= 0 {
+            let (seconds, overflow) = minutes.multipliedReportingOverflow(by: 60)
+            guard !overflow, seconds <= maximum else { throw invalid }
+            return TimeInterval(seconds)
+        }
 
-        var total: TimeInterval = 0
+        var total = 0
         var number = ""
         var matchedAny = false
         for character in text {
@@ -159,19 +166,24 @@ enum NagLink {
                 number.append(character)
                 continue
             }
-            guard let amount = Int(number) else { throw .invalidValue(parameter: "delay", value: raw) }
+            guard let amount = Int(number) else { throw invalid }
+            let unit: Int
             switch character {
-            case "s": total += TimeInterval(amount)
-            case "m": total += TimeInterval(amount * 60)
-            case "h": total += TimeInterval(amount * 3600)
-            case "d": total += TimeInterval(amount * 86_400)
-            default: throw .invalidValue(parameter: "delay", value: raw)
+            case "s": unit = 1
+            case "m": unit = 60
+            case "h": unit = 3600
+            case "d": unit = 86_400
+            default: throw invalid
             }
+            let (seconds, multiplied) = amount.multipliedReportingOverflow(by: unit)
+            let (sum, added) = total.addingReportingOverflow(seconds)
+            guard !multiplied, !added, sum <= maximum else { throw invalid }
+            total = sum
             number = ""
             matchedAny = true
         }
-        guard matchedAny, number.isEmpty else { throw .invalidValue(parameter: "delay", value: raw) }
-        return total
+        guard matchedAny, number.isEmpty else { throw invalid }
+        return TimeInterval(total)
     }
 
     static func repeatRule(_ raw: String) throws(NagRequestError) -> RepeatRule {

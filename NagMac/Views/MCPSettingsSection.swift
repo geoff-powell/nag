@@ -6,6 +6,14 @@ struct MCPSettingsSection: View {
     @Environment(MCPController.self) private var mcp
     @State private var showsToken = false
     @State private var copied: String?
+    @State private var publicURL = ""
+    @State private var publicURLError: String?
+    @FocusState private var editsPublicURL: Bool
+
+    private func savePublicURL() {
+        publicURLError = mcp.setPublicURL(publicURL)
+        if publicURLError == nil { publicURL = mcp.publicURL }
+    }
 
     var body: some View {
         Section {
@@ -41,11 +49,50 @@ struct MCPSettingsSection: View {
                         Button(showsToken ? "Hide" : "Show") { showsToken.toggle() }
                         copyButton("Copy", mcp.token)
                         Button("New token") { mcp.regenerateToken() }
-                            .help("Clients using the current token stop working")
+                            .help("Clients using the current token stop working. Apps connected with OAuth stay connected; use Disconnect all to sign them out.")
                     }
                 }
                 LabeledContent("Claude Code") {
                     copyButton("Copy command", mcp.claudeCodeHTTPCommand)
+                }
+                VStack(alignment: .leading) {
+                    TextField("Public URL", text: $publicURL, prompt: Text("https://nag.example.com"))
+                        .focused($editsPublicURL)
+                        .onSubmit(savePublicURL)
+                        .onChange(of: editsPublicURL) { _, editing in
+                            if !editing { savePublicURL() }
+                        }
+                    if let publicURLError {
+                        Text(publicURLError).font(.caption).foregroundStyle(.red)
+                    }
+                    Text("""
+                        For connectors in Claude and ChatGPT, including on iPhone, reach this Mac through an HTTPS \
+                        tunnel such as “cloudflared tunnel --url http://localhost:\(String(mcp.port))” or Tailscale \
+                        Funnel, and paste the https address here.
+                        """)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if let connectorURL = mcp.connectorURL {
+                    LabeledContent("Connector URL") {
+                        HStack {
+                            Text(connectorURL).textSelection(.enabled).monospaced()
+                            copyButton("Copy", connectorURL)
+                        }
+                    }
+                }
+                if !mcp.connectedApps.isEmpty {
+                    LabeledContent("Connected apps") {
+                        Button("Disconnect all") { mcp.disconnectAll() }
+                    }
+                    ForEach(mcp.connectedApps) { app in
+                        LabeledContent {
+                            Button("Disconnect") { mcp.disconnect(app) }
+                        } label: {
+                            Text(app.clientName ?? "Unnamed app")
+                            Text("Last used \(app.lastUsed, format: .relative(presentation: .named))")
+                        }
+                    }
                 }
             }
         } header: {
@@ -53,13 +100,15 @@ struct MCPSettingsSection: View {
         } footer: {
             Text(footer).foregroundStyle(.secondary)
         }
+        .onAppear { publicURL = mcp.publicURL }
     }
 
     private var footer: String {
         var text = """
             Claude, Cursor and other MCP clients can add, list, finish and snooze nags. Apps on this Mac \
             start Nag themselves, so they don't need the HTTP server. Over HTTP every request needs the token, \
-            sent as “Authorization: Bearer <token>”.
+            sent as “Authorization: Bearer <token>”. Claude and ChatGPT connectors sign in with OAuth instead \
+            and ask for the token as a connection code. A new token doesn't disconnect them.
             """
         if mcp.isEnabled && mcp.allowsNetwork {
             text += " The connection isn't encrypted, so only allow other devices on networks you trust, or reach Nag through an HTTPS tunnel."
