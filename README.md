@@ -8,7 +8,9 @@ recurring reminders, tray notifications and voluntary app locks. Its storage is 
 Apple apps; iCloud sync is not available on Windows.
 
 The [Android client](NagAndroid/README.md) offers local nags, recurring reminders, notification
-actions, and a home screen widget.
+actions, and a home screen widget. Its rules live in the Kotlin Multiplatform module in
+[`shared/`](shared/README.md), which the placeholder Kotlin server in [`server/`](server/README.md) also
+builds against.
 
 - **Nags** keep reminding you until something is actually done. They come more often the longer it
   waits, snoozes are limited, and the wording gets pushier. Nags can need a physical key scanned to

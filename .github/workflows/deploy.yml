@@ -287,10 +287,11 @@ jobs:
           cache-dependency-path: |
             NagAndroid/**/*.gradle.kts
             NagAndroid/gradle/wrapper/gradle-wrapper.properties
+            shared/**/*.gradle.kts
       - name: Test and build the APK
         env:
           NAG_BUILD_NUMBER: ${{ needs.preflight.outputs.build }}
-        run: ./gradlew --no-daemon --continue :core:jvmTest :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+        run: ./gradlew --no-daemon --continue :shared:core:jvmTest :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
       - name: Name the release asset
         env:
           VERSION: ${{ needs.preflight.outputs.version }}

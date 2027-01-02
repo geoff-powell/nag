@@ -1,0 +1,54 @@
+name: Kotlin
+
+on:
+  push:
+    branches: [main]
+    paths: ['shared/**', 'server/**', 'fixtures/**', '.github/workflows/kotlin.yml']
+  pull_request:
+    paths: ['shared/**', 'server/**', 'fixtures/**', '.github/workflows/kotlin.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: kotlin-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  kotlin:
+    name: Test the shared core and the server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-dependency-path: |
+            shared/**/*.gradle.kts
+            shared/gradle/wrapper/gradle-wrapper.properties
+            server/**/*.gradle.kts
+      # The Android library target needs the runner's Android SDK, which ANDROID_HOME points at.
+      - name: Test the shared core and build both targets
+        id: shared
+        working-directory: shared
+        run: ./gradlew --no-daemon --continue :core:jvmTest :core:assemble
+      - name: Test the server and run it against a state file
+        id: server
+        working-directory: server
+        run: |
+          ./gradlew --no-daemon test
+          echo '{"nags":[{"id":"a","title":"Check","schedule":{"anchor":0}}]}' > "$RUNNER_TEMP/state.json"
+          ./gradlew --no-daemon -q run --args="$RUNNER_TEMP/state.json"
+      - name: Upload test reports
+        if: ${{ failure() && (steps.shared.outcome == 'failure' || steps.server.outcome == 'failure') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nag-Kotlin-test-reports
+          path: |
+            shared/core/build/reports/tests/jvmTest/
+            server/build/reports/tests/test/
+          if-no-files-found: ignore

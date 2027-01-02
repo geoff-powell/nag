@@ -13,15 +13,19 @@ Nag ships on iPhone, Mac, Android and Windows. Package/bundle ID: `com.greenmist
   - `NagUITests/`, `NagMacUITests/` UI tests with seeded throwaway stores.
   - `Config/` xcconfigs, Info.plists, entitlements. `Config/Base.xcconfig` `MARKETING_VERSION` is the
     version for every platform, Android included.
-- `NagAndroid/` Compose Multiplatform + Material 3. `core/` is the shared KMP rules module (JVM
-  target today), `app/` the Android app. Paparazzi goldens in `app/src/test/snapshots/images/`.
+- `shared/` Kotlin Multiplatform rules module `core` (JVM and Android targets, package
+  `com.greenmiststudios.nag.core`), a standalone Gradle build that `NagAndroid` and `server` include.
+  `commonMain` has no `android.*`/`java.*` imports and returns typed descriptions, not UI text.
+- `NagAndroid/` Compose Multiplatform + Material 3 Android app (`app/`), built against `../shared`.
+  Paparazzi goldens in `app/src/test/snapshots/images/`.
+- `server/` placeholder JVM app for the Kotlin sync server (#85), built against `../shared`.
 - `NagWindows/` C# / Windows Forms on .NET 10: `Nag.Core`, `Nag.Windows`, and executable test
   projects `Nag.Core.Tests`, `Nag.Windows.Tests`. Local results go in `NagWindows/VERIFICATION.md`.
 - `scripts/` release, TestFlight, version bump, appcast and UI recording scripts.
 - `docs/superpowers/specs/`, `docs/superpowers/plans/`, `docs/design/` are committed repo docs.
   ADRs go in `docs/adr/` and are repo docs too. Commit these; the "don't commit agent-generated
   plans" rule does not apply to them.
-- `.github/workflows/`: `tests.yml` (Apple), `android.yml`, `windows.yml`, `deploy.yml`,
+- `.github/workflows/`: `tests.yml` (Apple), `android.yml`, `kotlin.yml` (`shared` + `server`), `windows.yml`, `deploy.yml`,
   `bump-version.yml`, `retry-unassigned.yml`.
 
 ## Build and test
@@ -43,7 +47,7 @@ Android (run in `NagAndroid/`, JDK 21, SDK platform 36):
 
 ```sh
 export ANDROID_HOME=~/Library/Android/sdk
-./gradlew :core:jvmTest :app:verifyPaparazziDebug :app:lintDebug :app:assembleDebug   # what CI runs
+./gradlew :shared:core:jvmTest :app:verifyPaparazziDebug :app:lintDebug :app:assembleDebug   # what CI runs
 TZ=UTC ./gradlew :app:verifyPaparazziDebug   # screenshot tests vs committed goldens
 TZ=UTC ./gradlew :app:recordPaparazziDebug   # re-record after an intentional visual change
 ./gradlew :app:installDebug
@@ -52,6 +56,13 @@ adb shell am start -n com.greenmiststudios.nag/.MainActivity
 
 Review changed PNGs before committing goldens; delete PNGs for renamed or removed cases. CI records
 on Linux x86-64, so goldens recorded on macOS may differ.
+
+Shared Kotlin core and server (JDK 21; the shared build needs the Android SDK for its Android target):
+
+```sh
+(cd shared && ./gradlew :core:jvmTest :core:assemble)   # shared rules, conformance runner, both targets
+(cd server && ./gradlew test)                           # JVM consumer of shared/
+```
 
 Windows (from the repo root, needs a Windows machine with the .NET 10 SDK):
 
@@ -70,16 +81,16 @@ simulator and/or the `NagMac` scheme on this Mac, or `installDebug` + `adb shell
 ## Feature parity
 
 - Ship every feature on iPhone, Mac, Android and Windows unless the user says otherwise.
-- Put shared rules in the cores (`NagCore`, `NagAndroid/core`, `NagWindows/Nag.Core`) with tests in
+- Put shared rules in the cores (`NagCore`, `shared/core`, `NagWindows/Nag.Core`) with tests in
   each, and keep behavior consistent across them. One commit per platform is the usual shape
   (see `git log` for #81).
-- Cross-platform conformance fixtures and ADR 0001 (shared core logic) are in progress for issue #41
-  on `gpowel46/41-kmp-core-spike`; once merged, add a fixture for any shared-rule change.
+- Cross-platform conformance fixtures live in `fixtures/core-conformance` (issue #41, ADR 0001). Add a
+  fixture for any shared-rule change.
 
 ## CI
 
 - Use Linux (`ubuntu-*`) or `windows-latest` runners. Use macOS runners only for Apple builds and
-  tests; `tests.yml` already skips the Mac job when only Android, Windows or docs change.
+  tests; `tests.yml` already skips the Mac job when only Android, Kotlin, Windows or docs change.
 - Release and deploy workflows must be safe to re-run: idempotent uploads, tags and release edits.
 
 ## Git, branches and PRs

@@ -19,7 +19,7 @@ permissions:
 
 jobs:
   # macOS runners are scarce, so skip the Mac job when a pull request or push only touches Android,
-  # Windows or docs (their own workflows run on Linux and Windows). The workflow itself still runs,
+  # Kotlin, Windows or docs (their own workflows run on Linux and Windows). The workflow itself still runs,
   # so Deploy still follows a passing Tests run on main. Deploy and manual runs always test.
   changes:
     name: Check for Apple changes
@@ -46,7 +46,7 @@ jobs:
             echo "apple=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          apple="$(grep -Evq '^(NagAndroid/|NagWindows/|docs/|\.github/workflows/(android|windows)\.yml$)|\.md$' <<< "$files" && echo true || echo false)"
+          apple="$(grep -Evq '^(NagAndroid/|NagWindows/|shared/|server/|docs/|\.github/workflows/(android|windows|kotlin)\.yml$)|\.md$' <<< "$files" && echo true || echo false)"
           echo "$files"
           echo "apple=$apple" >> "$GITHUB_OUTPUT"
 

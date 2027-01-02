@@ -10,7 +10,8 @@ Nag's domain rules exist three times:
 
 - Swift `NagCore` (iPhone, Mac, and their extensions)
 - C# `Nag.Core` (Windows)
-- Kotlin `NagAndroid/core` (Android; already Kotlin Multiplatform `commonMain`, JVM target only)
+- Kotlin `NagAndroid/core` (Android; already Kotlin Multiplatform `commonMain`, JVM target only). It
+  has since moved to `shared/core`; see [ADR 0002](0002-shared-kotlin-core.md).
 
 Issue #85 proposes a Kotlin sync server and #58 a Linux client, so more consumers are coming.
 
@@ -19,7 +20,8 @@ The spike:
 - listed the rules and how each copy behaves in [`docs/kmp/rule-inventory.md`](../kmp/rule-inventory.md)
 - wrote language-neutral fixtures in [`fixtures/core-conformance`](../../fixtures/core-conformance)
 - ran those fixtures in all three test suites
-- built a KMP prototype of escalation and snooze rules in [`spikes/kmp-core`](../../spikes/kmp-core)
+- built a KMP prototype of escalation and snooze rules in `spikes/kmp-core` (removed by
+  [ADR 0002](0002-shared-kotlin-core.md); see commit `404369f` for its code)
 - called the prototype from a Swift program and a C# program and ran the same fixtures through both bridges
 
 ## What the spike found
@@ -125,7 +127,7 @@ types use epoch milliseconds, IANA zone IDs and plain numbers, and contain only 
 reads, so adopting a rule needs no storage migration.
 
 The JSON form of a boundary type ignores unknown keys, so older readers accept newer writers. Kotlin's
-current `NagState` codec rejects unknown keys. C#'s local `Due` is ambiguous during the fall-back hour.
+current `NagState` codec ignores unknown keys but fails on unknown enum values. C#'s local `Due` is ambiguous during the fall-back hour.
 Mapping it to an instant needs the zone, and adds one conversion that can lose information.
 
 ## Decision
@@ -139,7 +141,7 @@ for Apple and Windows.**
   `divergence` entry is removed, and the runner fails if the entry is left behind.
 - Kotlin code is shared where it costs nothing: Android and a future Kotlin server (#85) use the same
   `core` module.
-- `spikes/kmp-core` stays only as evidence for this record and can be deleted at any time.
+- `spikes/kmp-core` stayed only as evidence for this record. [ADR 0002](0002-shared-kotlin-core.md) deleted it.
 
 Reasons:
 

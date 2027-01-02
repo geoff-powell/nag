@@ -6,7 +6,7 @@ An inventory of the pure domain rules duplicated across the three clients. It re
 | --- | --- | --- |
 | Swift | `NagCore` (iPhone, Mac) | `Packages/NagKit/Sources/NagCore/{Models,TaskRules,NagPlanner,LockRules,UnlockEvaluator,NagRequest,TaskMerge,QuietHoursSyncing,SnoozeOptions,SharedStore}.swift` |
 | C# | `Nag.Core` (Windows) | `NagWindows/Nag.Core/Models.cs` |
-| Kotlin | `:core` commonMain, JVM target only (Android) | `NagAndroid/core/src/commonMain/kotlin/com/greenmiststudios/nag/core/{Nag,AppLock}.kt` |
+| Kotlin | `:core` commonMain, JVM and Android targets (Android app, `server`) | `shared/core/src/commonMain/kotlin/com/greenmiststudios/nag/core/{Nag,AppLock}.kt` (moved from `NagAndroid/core`) |
 
 Paths below are shortened: `Models.swift:12` means `Packages/NagKit/Sources/NagCore/Models.swift:12`, `Models.cs` is the Windows file, and `Nag.kt` is the Kotlin file.
 
@@ -203,7 +203,7 @@ Swift's grouping is not in `NagCore`: it is duplicated in the app targets as `Na
 | | Swift | C# | Kotlin |
 | --- | --- | --- | --- |
 | Location | App group container `Nag/state.json`, fallback Application Support `Nag/state.json` (`SharedStore.swift:12, 25-32`); also `history.json` | `%LOCALAPPDATA%\Nag\windows-state.json` or `NAG_WINDOWS_HOME` (`Program.cs:13-14`, `Models.cs:155`) | `SharedPreferences("nags")` key `"state"` (`Reminders.kt:21-28`); locks in `SharedPreferences("app-lock")` (`AppLocks.kt:32`) |
-| Codec | `JSONEncoder` default, `.sortedKeys` (`SharedStore.swift:98-99`); iCloud sync also default `JSONEncoder` (`NagKit/CloudTaskSync.swift:44, 58`) | `System.Text.Json`, indented, enums as strings (`Models.cs:150-154`); `[JsonRequired]` fields | `kotlinx.serialization` default `Json` (`Nag.kt:181-184`): defaults omitted (`encodeDefaults = false`), unknown keys rejected (`ignoreUnknownKeys = false`) |
+| Codec | `JSONEncoder` default, `.sortedKeys` (`SharedStore.swift:98-99`); iCloud sync also default `JSONEncoder` (`NagKit/CloudTaskSync.swift:44, 58`) | `System.Text.Json`, indented, enums as strings (`Models.cs:150-154`); `[JsonRequired]` fields | `kotlinx.serialization` default `Json` (`Nag.kt:181-184`): defaults omitted (`encodeDefaults = false`), unknown keys ignored (`ignoreUnknownKeys = true`), unknown enum values rejected |
 | Date encoding | `Double` seconds since 2001-01-01 UTC (`.deferredToDate`) | `Due`: ISO 8601 `DateTime` (offset present only for `Kind = Local/Utc`; which kind the editor produces is unverified); others: ISO 8601 `DateTimeOffset` with offset. tested `Program.cs:154-165` | `Long` epoch milliseconds |
 | IDs | `UUID` (uppercase string) | `Guid` (lowercase string) | `String` |
 | Unknown or corrupt data | Unknown enum values fall back (`Models.swift:37-40, 441-444`); unreadable file backed up and replaced with empty state (`SharedStore.swift:81-91`) | Load throws, file untouched (`Models.cs:156-163`). tested `Program.cs:125-146` | `decode` throws (code) |
@@ -279,7 +279,7 @@ Document only; none are fixed here.
 12. Monthly default day: Swift start day (`Models.swift:283, 316-321`) vs Kotlin core 1 (`Nag.kt:23`).
 13. C# status has no "done today" for repeating nags (`Models.cs:35`), unlike Swift (`NagListView.swift:296`) and Kotlin (`Nag.kt:156`).
 14. Check-ins: Swift uses steady cadence while started (`NagPlanner.swift:190`); Kotlin escalates after the work window (`Nag.kt:134-141`).
-15. Kotlin `Json` rejects unknown keys (`Nag.kt:184`), so a newer payload would fail to load in an older Android build; Swift tolerates unknown keys and enum values.
+15. Resolved for unknown keys: Kotlin `Json` now ignores them (`ignoreUnknownKeys = true` in `NagState`). It still rejects unknown enum values, so a newer payload with a new enum case would fail to load in an older Android build; Swift tolerates unknown keys and enum values.
 16. Emergency unlock: 1 h auto-lock pause with monthly quota (Swift, `LockRules.swift:113-116`, `Models.swift:708-711`) vs 5 min with no quota (C#, `MainWindow.cs:248`).
 17. Quiet hours granularity: hour (C#, `Models.cs:116-123`) vs minute (Swift, Kotlin).
 18. Swift grouping lives in two app files (`NagListView.swift:283`, `MenuBarView.swift:184`) rather than `NagCore`.

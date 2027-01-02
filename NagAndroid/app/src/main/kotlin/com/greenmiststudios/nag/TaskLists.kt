@@ -21,12 +21,10 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.greenmiststudios.nag.core.*
 import kotlinx.datetime.TimeZone
-import java.time.DayOfWeek
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.TextStyle
-import java.util.Locale
+import kotlinx.datetime.isoDayNumber
+import kotlinx.datetime.toLocalDateTime
 import java.util.UUID
+import kotlin.time.Instant
 
 internal fun tagColor(tag: ListTag) = when (tag.color) {
     "red" -> Color(0xFFE53935)
@@ -36,38 +34,6 @@ internal fun tagColor(tag: ListTag) = when (tag.color) {
     "brown" -> Color(0xFF6D4C41)
     "teal" -> Color(0xFF00897B)
     else -> Color(0xFF757575)
-}
-
-internal fun repeatText(nag: Nag, zone: ZoneId = ZoneId.systemDefault()): String {
-    val local = Instant.ofEpochMilli(nag.schedule.anchor).atZone(zone)
-    val time = timeText(local.hour * 60 + local.minute)
-    nag.window?.let { return "${daysLabel(it.weekdays)} ${timeText(it.startMinute)}–${timeText(it.endMinute)}" }
-    return when (nag.schedule.repeat) {
-        Repeat.Once -> localTime(nag.due, zone)
-        Repeat.Daily -> "Daily $time"
-        Repeat.Weekdays -> "Weekdays $time"
-        Repeat.Weekly -> "${local.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault())} $time"
-        Repeat.Custom -> "Custom"
-        Repeat.EveryDays -> "Every ${nag.schedule.intervalDays} days $time"
-        Repeat.Monthly -> "Monthly $time"
-    }
-}
-
-internal fun daysLabel(days: Set<Int>) = when (days) {
-    (1..7).toSet() -> "Daily"
-    (1..5).toSet() -> "Weekdays"
-    setOf(6, 7) -> "Weekends"
-    else -> daysText(days).replace(",", ", ")
-}
-
-private fun completedText(time: Long, now: Long, zone: ZoneId): String {
-    val day = Instant.ofEpochMilli(time).atZone(zone).toLocalDate()
-    val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-    return when {
-        day == today -> "Today"
-        day.isAfter(today.minusDays(7)) -> day.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault())
-        else -> "${day.month.getDisplayName(TextStyle.SHORT, Locale.getDefault())} ${day.dayOfMonth}"
-    }
 }
 
 @Composable
@@ -133,7 +99,6 @@ internal fun ListsContent(modifier: Modifier, state: NagState, filter: String?, 
 internal fun ListDetail(list: TaskList, state: NagState, now: Long, zone: TimeZone, onBack: () -> Unit,
     onEdit: () -> Unit, onDelete: () -> Unit, onOpenNag: (String) -> Unit, onToggle: (TaskItem) -> Unit,
     onDeleteItem: (TaskItem) -> Unit, onMove: (Int, Int) -> Unit, onAdd: (String) -> Unit) {
-    val javaZone = ZoneId.of(zone.id)
     val nag = state.nagFor(list.id)
     val open = list.open
     val finished = list.finished
@@ -162,7 +127,7 @@ internal fun ListDetail(list: TaskList, state: NagState, now: Long, zone: TimeZo
         if (nag != null) item {
             OutlinedCard(onClick = { onOpenNag(nag.id) }, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("🔔 Nags you: ${repeatText(nag, javaZone)}", style = MaterialTheme.typography.titleSmall)
+                    Text("🔔 Nags you: ${repeatText(nag, zone)}", style = MaterialTheme.typography.titleSmall)
                     Text(status(nag, now, zone, state.suppressed(nag)),
                         style = MaterialTheme.typography.bodySmall)
                 }
@@ -228,7 +193,7 @@ internal fun ListDetail(list: TaskList, state: NagState, now: Long, zone: TimeZo
                     trailingContent = {
                         var menu by remember(task.id) { mutableStateOf(false) }
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            task.completedAt?.let { Text(completedText(it, now, javaZone)) }
+                            task.completedAt?.let { Text(completedText(it, now, zone)) }
                             Box {
                                 TextButton(onClick = { menu = true },
                                     modifier = Modifier.semantics { contentDescription = "More for ${task.title}" }) {
@@ -245,12 +210,10 @@ internal fun ListDetail(list: TaskList, state: NagState, now: Long, zone: TimeZo
     }
 }
 
-internal data class ListEdit(val list: TaskList, val newTags: List<ListTag>, val newNag: Nag?, val linkNag: String?)
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ListEditor(list: TaskList, state: NagState, onDismiss: () -> Unit,
-    clock: () -> Long = System::currentTimeMillis, zone: ZoneId = ZoneId.systemDefault(), onSave: (ListEdit) -> Unit) {
+    clock: () -> Long = System::currentTimeMillis, zone: TimeZone = TimeZone.currentSystemDefault(), onSave: (ListEdit) -> Unit) {
     val isNew = state.list(list.id) == null
     val tagsById = state.tags.associateBy { it.id }
     var title by rememberSaveable { mutableStateOf(list.title) }
@@ -260,7 +223,7 @@ internal fun ListEditor(list: TaskList, state: NagState, onDismiss: () -> Unit,
     var create by rememberSaveable { mutableStateOf(false) }
     var repeat by rememberSaveable { mutableStateOf(Repeat.Daily) }
     var minute by rememberSaveable { mutableIntStateOf(9 * 60) }
-    var weekday by rememberSaveable { mutableIntStateOf(Instant.ofEpochMilli(clock()).atZone(zone).dayOfWeek.value) }
+    var weekday by rememberSaveable { mutableIntStateOf(Instant.fromEpochMilliseconds(clock()).toLocalDateTime(zone).dayOfWeek.isoDayNumber) }
     var escalation by rememberSaveable { mutableStateOf(Escalation.Gentle) }
     var stop by rememberSaveable { mutableStateOf(list.stopNagWhenDone) }
     var pickTime by rememberSaveable { mutableStateOf(false) }
@@ -356,11 +319,7 @@ internal fun ListEditor(list: TaskList, state: NagState, onDismiss: () -> Unit,
                 if (saved.stopNagWhenDone != stop) saved = saved.copy(stopNagWhenDone = stop, updatedAt = now)
                 if (isNew) saved = saved.copy(createdAt = now, updatedAt = now)
                 val nag = if (create) {
-                    val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-                    val anchor = (0..7L).asSequence().map { today.plusDays(it) }
-                        .filter { when (repeat) { Repeat.Weekly -> it.dayOfWeek == DayOfWeek.of(weekday); Repeat.Weekdays -> it.dayOfWeek != DayOfWeek.SATURDAY && it.dayOfWeek != DayOfWeek.SUNDAY; else -> true } }
-                        .map { it.atTime(minute / 60, minute % 60).atZone(zone).toInstant().toEpochMilli() }
-                        .first { it > now }
+                    val anchor = firstAnchor(repeat, weekday, minute, now, zone)
                     Nag(UUID.randomUUID().toString(), saved.title, Schedule(anchor, repeat),
                         escalation = escalation, listId = saved.id)
                 } else null
