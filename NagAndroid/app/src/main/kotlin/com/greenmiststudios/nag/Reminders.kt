@@ -40,6 +40,7 @@ internal class NagStore(private val context: Context) {
         val notifications = context.getSystemService(NotificationManager::class.java)
         before.staleNotifications(after).forEach { notifications.cancel(it, 1) }
         Reminders.schedule(context, after)
+        OverdueNotification.update(context, after)
         refreshTiles(context)
         return true
     }
@@ -111,7 +112,7 @@ internal object Reminders {
         manager.notify(nag.id, 1, notification.build())
     }
 
-    private fun action(context: Context, nag: Nag, command: ReminderCommand, listId: String? = null,
+    fun action(context: Context, nag: Nag, command: ReminderCommand, listId: String? = null,
         itemId: String? = null): PendingIntent = PendingIntent.getBroadcast(context, 0,
         Intent(context, ReminderReceiver::class.java).setAction(command.command)
             .setData(Uri.parse(NagLink.action(nag, listId, itemId))),
@@ -135,7 +136,10 @@ class ReminderReceiver : BroadcastReceiver() {
                 lists = state.lists
                 state.deliver(now, zone).also { delivered = it.second }.first
             }
-            if (delivered.isEmpty()) Reminders.schedule(context)
+            if (delivered.isEmpty()) {
+                Reminders.schedule(context)
+                OverdueNotification.update(context, store.read(), now)
+            }
             delivered.forEach { nag -> Reminders.show(context, nag, now, lists.firstOrNull { it.id == nag.listId }) }
             return
         }
