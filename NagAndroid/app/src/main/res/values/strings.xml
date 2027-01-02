@@ -1,0 +1,7 @@
+<resources>
+    <string name="shortcut_add_nag">Add nag</string>
+    <string name="shortcut_nags_due">Nags due</string>
+    <string name="tile_quick_nag">Quick nag</string>
+    <string name="tile_nags_due">Nags due</string>
+    <string name="tile_lock_now">Lock now</string>
+</resources>

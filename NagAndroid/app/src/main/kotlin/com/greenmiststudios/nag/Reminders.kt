@@ -40,6 +40,7 @@ internal class NagStore(private val context: Context) {
         val notifications = context.getSystemService(NotificationManager::class.java)
         before.staleNotifications(after).forEach { notifications.cancel(it, 1) }
         Reminders.schedule(context, after)
+        refreshTiles(context)
         return true
     }
 }

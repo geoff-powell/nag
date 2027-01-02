@@ -1,0 +1,14 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="add_nag" android:enabled="true" android:icon="@drawable/ic_nag"
+        android:shortcutShortLabel="@string/shortcut_add_nag">
+        <intent android:action="android.intent.action.VIEW" android:data="nag://new-nag"
+            android:targetPackage="com.greenmiststudios.nag"
+            android:targetClass="com.greenmiststudios.nag.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="nags_due" android:enabled="true" android:icon="@drawable/ic_nag"
+        android:shortcutShortLabel="@string/shortcut_nags_due">
+        <intent android:action="android.intent.action.VIEW" android:data="nag://nags"
+            android:targetPackage="com.greenmiststudios.nag"
+            android:targetClass="com.greenmiststudios.nag.MainActivity" />
+    </shortcut>
+</shortcuts>
